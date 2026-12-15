@@ -1,10 +1,8 @@
 package com.rangi.servers
 
 import android.app.Service
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -22,14 +20,13 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
-import java.util.Locale
 
 class OverlayService : Service() {
 
   private var leftPanelView: View? = null
   private var mainPanelView: View? = null
 
-  private val mcColorMap = mapOf(
+  private val mcColorMap: Map<Char, Int> = mapOf(
     '0' to Color.parseColor("#000000"),
     '1' to Color.parseColor("#0000AA"),
     '2' to Color.parseColor("#00AA00"),
@@ -48,41 +45,30 @@ class OverlayService : Service() {
     'f' to Color.parseColor("#FFFFFF")
   )
 
-  override fun attachBaseContext(newBase: Context) {
-    val config = Configuration(newBase.resources.configuration)
-    config.setLocale(Locale.JAPANESE)
-    super.attachBaseContext(newBase.createConfigurationContext(config))
-  }
+  override fun onBind(intent: Intent?): IBinder? = null
 
-  override fun onBind(i: Intent?): IBinder? = null
-
-  override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (leftPanelView != null && mainPanelView != null) {
-      updatePlayerNameInLeftPanel()
+      refreshPlayerName()
       return START_STICKY
     }
 
-    val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
     val dp = resources.displayMetrics.density
     val playerName = detectMinecraftPlayerName()
 
-    val leftText = Config.buildLeftPanelText(playerName)
-    val mainText = Config.MAIN_PANEL_TEXT
-
     leftPanelView = createPanelContainer(
-      text = leftText,
+      text = Config.buildLeftPanelText(playerName),
       dp = dp,
-      maxWidthDp = 240,
-      maxHeightDp = 260,
-      textSizeSp = 9.5f
+      widthDp = 235,
+      heightDp = 250
     )
 
     mainPanelView = createPanelContainer(
-      text = mainText,
+      text = Config.MAIN_PANEL_TEXT,
       dp = dp,
-      maxWidthDp = 280,
-      maxHeightDp = 280,
-      textSizeSp = 9.5f
+      widthDp = 275,
+      heightDp = 270
     )
 
     val leftParams = WindowManager.LayoutParams(
@@ -107,19 +93,17 @@ class OverlayService : Service() {
       x = (8 * dp).toInt()
     }
 
-    if (leftPanelView?.parent == null) {
-      wm.addView(leftPanelView, leftParams)
-    }
-    if (mainPanelView?.parent == null) {
-      wm.addView(mainPanelView, mainParams)
-    }
+    leftPanelView?.let { wm.addView(it, leftParams) }
+    mainPanelView?.let { wm.addView(it, mainParams) }
 
     return START_STICKY
   }
 
-  private fun updatePlayerNameInLeftPanel() {
+  private fun refreshPlayerName() {
     val root = leftPanelView as? LinearLayout ?: return
+    if (root.childCount < 2) return
     val scroll = root.getChildAt(1) as? ScrollView ?: return
+    if (scroll.childCount < 1) return
     val tv = scroll.getChildAt(0) as? TextView ?: return
     tv.text = formatMinecraftText(Config.buildLeftPanelText(detectMinecraftPlayerName()))
   }
@@ -127,18 +111,17 @@ class OverlayService : Service() {
   private fun createPanelContainer(
     text: String,
     dp: Float,
-    maxWidthDp: Int,
-    maxHeightDp: Int,
-    textSizeSp: Float
+    widthDp: Int,
+    heightDp: Int
   ): View {
     return LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       val pad = (8 * dp).toInt()
       setPadding(pad, pad, pad, pad)
       background = GradientDrawable().apply {
-        setColor(0xD9101218.toInt())
-        cornerRadius = 10 * dp
-        setStroke((1.5f * dp).toInt(), 0xFF7C4DFF.toInt())
+        setColor(Color.parseColor("#D9101218"))
+        cornerRadius = 10f * dp
+        setStroke((1.5f * dp).toInt(), Color.parseColor("#7C4DFF"))
       }
 
       val closeBtn = TextView(this@OverlayService).apply {
@@ -153,14 +136,14 @@ class OverlayService : Service() {
 
       val scrollView = ScrollView(this@OverlayService).apply {
         layoutParams = LinearLayout.LayoutParams(
-          (maxWidthDp * dp).toInt(),
-          (maxHeightDp * dp).toInt()
+          (widthDp * dp).toInt(),
+          (heightDp * dp).toInt()
         )
       }
 
       val textView = TextView(this@OverlayService).apply {
         this.text = formatMinecraftText(text)
-        textSize = textSizeSp
+        textSize = 9.5f
         typeface = Typeface.MONOSPACE
         setLineSpacing(0f, 1.1f)
       }
@@ -172,39 +155,33 @@ class OverlayService : Service() {
 
   private fun formatMinecraftText(raw: String): CharSequence {
     val builder = SpannableStringBuilder()
-    var currentColor: Int? = Color.WHITE
+    var currentColor: Int = Color.WHITE
     var isBold = false
     var i = 0
 
     while (i < raw.length) {
       if (raw[i] == '§' && i + 1 < raw.length) {
         val code = raw[i + 1].lowercaseChar()
-        when {
-          mcColorMap.containsKey(code) -> {
-            currentColor = mcColorMap[code]
-            isBold = false
-          }
-          code == 'l' -> {
-            isBold = true
-          }
-          code == 'r' -> {
-            currentColor = Color.WHITE
-            isBold = false
-          }
+        if (mcColorMap.containsKey(code)) {
+          currentColor = mcColorMap[code] ?: Color.WHITE
+          isBold = false
+        } else if (code == 'l') {
+          isBold = true
+        } else if (code == 'r') {
+          currentColor = Color.WHITE
+          isBold = false
         }
         i += 2
       } else {
         val start = builder.length
         builder.append(raw[i])
         val end = builder.length
-        currentColor?.let { color ->
-          builder.setSpan(
-            ForegroundColorSpan(color),
-            start,
-            end,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-          )
-        }
+        builder.setSpan(
+          ForegroundColorSpan(currentColor),
+          start,
+          end,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
         if (isBold) {
           builder.setSpan(
             StyleSpan(Typeface.BOLD),
@@ -221,48 +198,40 @@ class OverlayService : Service() {
 
   private fun detectMinecraftPlayerName(): String {
     val extStorage = Environment.getExternalStorageDirectory()
-    val possibleOptionsFiles = listOf(
+    val candidateFiles = listOf(
       File(extStorage, "games/com.mojang/minecraftpe/options.txt"),
       File(extStorage, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt")
     )
 
-    for (file in possibleOptionsFiles) {
+    for (file in candidateFiles) {
       try {
         if (file.exists() && file.canRead()) {
           file.forEachLine { line ->
             if (line.startsWith("mp_username:")) {
-              val name = line.substringAfter("mp_username:").trim()
-              if (name.isNotEmpty()) return name
+              val foundName = line.substringAfter("mp_username:").trim()
+              if (foundName.isNotEmpty()) {
+                return foundName
+              }
             }
           }
         }
       } catch (_: Exception) {
       }
     }
-
-    try {
-      val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-      val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
-      if (!clipText.isNullOrEmpty() && !clipText.contains(" ") && clipText.length in 3..20 && !clipText.contains("§")) {
-        return clipText
-      }
-    } catch (_: Exception) {
-    }
-
     return "Введите ваш никнейм"
   }
 
   override fun onDestroy() {
-    val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-    leftPanelView?.let {
+    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    leftPanelView?.let { view ->
       try {
-        if (it.parent != null) wm.removeView(it)
+        wm.removeView(view)
       } catch (_: Exception) {
       }
     }
-    mainPanelView?.let {
+    mainPanelView?.let { view ->
       try {
-        if (it.parent != null) wm.removeView(it)
+        wm.removeView(view)
       } catch (_: Exception) {
       }
     }
