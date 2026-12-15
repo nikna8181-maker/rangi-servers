@@ -1,14 +1,18 @@
 package com.rangi.servers
 
 import android.app.Service
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -35,6 +39,9 @@ class OverlayService : Service() {
   private var detectedPlayerName: String = "    "
   private var currentInputText: String = ""
 
+  private val handler = Handler(Looper.getMainLooper())
+  private val targetMinecraftPackage = "com.mojang.minecraftpe"
+
   private val colors: Map<Char, Int> = mapOf(
     '0' to Color.BLACK,
     '1' to Color.parseColor("#0000AA"),
@@ -53,6 +60,19 @@ class OverlayService : Service() {
     'e' to Color.parseColor("#FFFF55"),
     'f' to Color.WHITE
   )
+
+  private val monitorRunnable = object : Runnable {
+    override fun run() {
+      val onMinecraft = isMinecraftInForeground()
+      if (onMinecraft) {
+        refreshFormattedText()
+        showOverlay()
+      } else {
+        hideOverlay()
+      }
+      handler.postDelayed(this, 1000L)
+    }
+  }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -77,9 +97,25 @@ class OverlayService : Service() {
       }
     }
 
-    refreshFormattedText()
-    showOverlay()
+    handler.removeCallbacks(monitorRunnable)
+    handler.post(monitorRunnable)
     return START_STICKY
+  }
+
+  private fun isMinecraftInForeground(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
+    val usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+      ?: return false
+    val endTime = System.currentTimeMillis()
+    val beginTime = endTime - 15_000L
+    val stats = usageStatsManager.queryUsageStats(
+      UsageStatsManager.INTERVAL_DAILY,
+      beginTime,
+      endTime
+    )
+    if (stats.isNullOrEmpty()) return false
+    val recentPkg = stats.maxByOrNull { it.lastTimeUsed }?.packageName
+    return recentPkg == targetMinecraftPackage
   }
 
   private fun showOverlay() {
@@ -94,6 +130,13 @@ class OverlayService : Service() {
         isAddedToWindow = true
       } catch (_: Exception) {
       }
+    }
+  }
+
+  private fun hideOverlay() {
+    val view = overlayView ?: return
+    if (view.visibility != View.GONE) {
+      view.visibility = View.GONE
     }
   }
 
@@ -230,6 +273,7 @@ class OverlayService : Service() {
   }
 
   override fun onDestroy() {
+    handler.removeCallbacks(monitorRunnable)
     val wm = windowManager
     val view = overlayView
     if (wm != null && view != null && isAddedToWindow) {
