@@ -1,21 +1,29 @@
 package com.rangi.servers
 
+import android.app.ActivityManager
 import android.app.Service
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -27,7 +35,19 @@ class OverlayService : Service() {
   private var overlayView: View? = null
   private var overlayParams: WindowManager.LayoutParams? = null
   private var contentTextView: TextView? = null
+  private var codeInputEditText: EditText? = null
   private var isAddedToWindow = false
+
+  private var detectedPlayerName: String = "    "
+  private var currentInputText: String = ""
+
+  private val monitorHandler = Handler(Looper.getMainLooper())
+  private val monitorRunnable = object : Runnable {
+    override fun run() {
+      syncOverlayWithMinecraftState()
+      monitorHandler.postDelayed(this, 1200L)
+    }
+  }
 
   private val colors: Map<Char, Int> = mapOf(
     '0' to Color.BLACK,
@@ -55,52 +75,92 @@ class OverlayService : Service() {
       windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
     }
 
-    val playerName = readPlayerName()
-    val formattedText = formatText(Config.buildMainOverlayText(playerName))
+    detectedPlayerName = readPlayerName()
 
     if (overlayView == null) {
       val dp = resources.displayMetrics.density
-      val built = buildLargeOverlay(dp, formattedText)
-      overlayView = built
+      overlayView = buildLargeOverlay(dp)
 
       overlayParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT
       ).apply {
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         x = (12 * dp).toInt()
       }
-    } else {
-      contentTextView?.text = formattedText
     }
 
-    showOverlay()
+    refreshFormattedText()
+    syncOverlayWithMinecraftState()
+
+    monitorHandler.removeCallbacks(monitorRunnable)
+    monitorHandler.post(monitorRunnable)
+
     return START_STICKY
   }
 
-  private fun showOverlay() {
+  private fun refreshFormattedText() {
+    detectedPlayerName = readPlayerName()
+    val raw = Config.buildMainOverlayText(detectedPlayerName, currentInputText)
+    contentTextView?.text = formatText(raw)
+  }
+
+  private fun syncOverlayWithMinecraftState() {
     val wm = windowManager ?: return
     val view = overlayView ?: return
     val params = overlayParams ?: return
 
-    view.visibility = View.VISIBLE
-    if (!isAddedToWindow) {
-      try {
-        wm.addView(view, params)
-        isAddedToWindow = true
-      } catch (_: Exception) {
+    val mcInForeground = isMinecraftForeground()
+    if (mcInForeground) {
+      refreshFormattedText()
+      view.visibility = View.VISIBLE
+      if (!isAddedToWindow) {
+        try {
+          wm.addView(view, params)
+          isAddedToWindow = true
+        } catch (_: Exception) {
+        }
       }
+    } else {
+      view.visibility = View.GONE
     }
   }
 
-  private fun hideOverlayTemporarily() {
-    overlayView?.visibility = View.GONE
+  private fun isMinecraftForeground(): Boolean {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+        val now = System.currentTimeMillis()
+        val stats = usm?.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 10_000L, now)
+        if (!stats.isNullOrEmpty()) {
+          val recent = stats.maxByOrNull { it.lastTimeUsed }
+          if (recent != null && recent.lastTimeUsed > 0L) {
+            return recent.packageName == Config.MINECRAFT_PACKAGE
+          }
+        }
+      }
+    } catch (_: Exception) {
+    }
+
+    try {
+      val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+      val running = am?.runningAppProcesses
+      if (!running.isNullOrEmpty()) {
+        val fg = running.firstOrNull { it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND }
+        if (fg != null) {
+          return fg.pkgList?.contains(Config.MINECRAFT_PACKAGE) == true
+        }
+      }
+    } catch (_: Exception) {
+    }
+
+    return true
   }
 
-  private fun buildLargeOverlay(dp: Float, formattedText: CharSequence): View {
+  private fun buildLargeOverlay(dp: Float): View {
     val container = LinearLayout(this)
     container.orientation = LinearLayout.VERTICAL
     val pad = (12 * dp).toInt()
@@ -120,17 +180,17 @@ class OverlayService : Service() {
     val btnPad = (4 * dp).toInt()
     closeBtn.setPadding(btnPad, 0, btnPad, btnPad)
     closeBtn.setOnClickListener {
-      hideOverlayTemporarily()
+      // Intentionally do not close or hide the overlay when X is clicked
+      refreshFormattedText()
     }
     container.addView(closeBtn)
 
     val scroll = ScrollView(this)
-    val maxWidthPx = (360 * dp).toInt()
-    val maxHeightPx = (310 * dp).toInt()
+    val maxWidthPx = (365 * dp).toInt()
+    val maxHeightPx = (265 * dp).toInt()
     scroll.layoutParams = LinearLayout.LayoutParams(maxWidthPx, maxHeightPx)
 
     val tv = TextView(this)
-    tv.text = formattedText
     tv.textSize = 11f
     tv.typeface = Typeface.MONOSPACE
     tv.setLineSpacing(0f, 1.15f)
@@ -138,6 +198,34 @@ class OverlayService : Service() {
 
     scroll.addView(tv)
     container.addView(scroll)
+
+    val inputBox = EditText(this)
+    inputBox.hint = "Enter code..."
+    inputBox.setHintTextColor(Color.parseColor("#8888AA"))
+    inputBox.setTextColor(Color.WHITE)
+    inputBox.textSize = 11f
+    inputBox.typeface = Typeface.MONOSPACE
+    inputBox.setBackgroundColor(Color.parseColor("#26FFFFFF"))
+    val inputPad = (6 * dp).toInt()
+    inputBox.setPadding(inputPad, inputPad, inputPad, inputPad)
+    val inputLp = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply {
+      topMargin = (6 * dp).toInt()
+    }
+    inputBox.layoutParams = inputLp
+    inputBox.addTextChangedListener(object : TextWatcher {
+      override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+      override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+        currentInputText = s?.toString() ?: ""
+        refreshFormattedText()
+      }
+      override fun afterTextChanged(s: Editable?) {}
+    })
+    codeInputEditText = inputBox
+    container.addView(inputBox)
+
     return container
   }
 
@@ -198,6 +286,7 @@ class OverlayService : Service() {
   }
 
   override fun onDestroy() {
+    monitorHandler.removeCallbacks(monitorRunnable)
     val wm = windowManager
     val view = overlayView
     if (wm != null && view != null && isAddedToWindow) {
@@ -209,6 +298,7 @@ class OverlayService : Service() {
     isAddedToWindow = false
     overlayView = null
     contentTextView = null
+    codeInputEditText = null
     super.onDestroy()
   }
 }
