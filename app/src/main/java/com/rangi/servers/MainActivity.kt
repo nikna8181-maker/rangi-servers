@@ -432,76 +432,76 @@ class MainActivity : AppCompatActivity() {
       }
     }
   }
+}
 
-  private inner class SnowfallOverlayView(context: Context) : View(context) {
-    private data class Flake(
-      var x: Float,
-      var y: Float,
-      var radius: Float,
-      var speedY: Float,
-      var driftX: Float,
-      var alpha: Int
-    )
+private class SnowfallOverlayView(context: Context) : View(context) {
+  private data class Flake(
+    var x: Float,
+    var y: Float,
+    var radius: Float,
+    var speedY: Float,
+    var driftX: Float,
+    var alpha: Int
+  )
 
-    private val flakes = mutableListOf<Flake>()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = Color.WHITE
-      style = Paint.Style.FILL
-    }
-    private val snowHandler = Handler(Looper.getMainLooper())
-    private val tickRunnable = object : Runnable {
-      override fun run() {
-        if (width > 0 && height > 0) {
-          if (flakes.isEmpty()) {
-            initFlakes(width, height)
-          }
-          for (f in flakes) {
-            f.y += f.speedY
-            f.x += f.driftX
-            if (f.y > height + 10f) {
-              f.y = -10f
-              f.x = Random.nextFloat() * width
-            }
-            if (f.x < -10f) f.x = width + 10f
-            if (f.x > width + 10f) f.x = -10f
-          }
-          invalidate()
+  private val flakes = mutableListOf<Flake>()
+  private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    style = Paint.Style.FILL
+  }
+  private val snowHandler = Handler(Looper.getMainLooper())
+  private val tickRunnable = object : Runnable {
+    override fun run() {
+      if (width > 0 && height > 0) {
+        if (flakes.isEmpty()) {
+          initFlakes(width, height)
         }
-        snowHandler.postDelayed(this, 30L)
+        for (f in flakes) {
+          f.y += f.speedY
+          f.x += f.driftX
+          if (f.y > height + 10f) {
+            f.y = -10f
+            f.x = Random.nextFloat() * width
+          }
+          if (f.x < -10f) f.x = width + 10f
+          if (f.x > width + 10f) f.x = -10f
+        }
+        invalidate()
       }
+      snowHandler.postDelayed(this, 30L)
     }
+  }
 
-    init {
-      snowHandler.post(tickRunnable)
-    }
+  init {
+    snowHandler.post(tickRunnable)
+  }
 
-    private fun initFlakes(w: Int, h: Int) {
-      flakes.clear()
-      for (i in 0 until 55) {
-        flakes.add(
-          Flake(
-            x = Random.nextFloat() * w,
-            y = Random.nextFloat() * h,
-            radius = 2f + Random.nextFloat() * 4.5f,
-            speedY = 1.8f + Random.nextFloat() * 3.2f,
-            driftX = -0.8f + Random.nextFloat() * 1.6f,
-            alpha = 110 + Random.nextInt(135)
-          )
+  private fun initFlakes(w: Int, h: Int) {
+    flakes.clear()
+    for (i in 0 until 55) {
+      flakes.add(
+        Flake(
+          x = Random.nextFloat() * w,
+          y = Random.nextFloat() * h,
+          radius = 2f + Random.nextFloat() * 4.5f,
+          speedY = 1.8f + Random.nextFloat() * 3.2f,
+          driftX = -0.8f + Random.nextFloat() * 1.6f,
+          alpha = 110 + Random.nextInt(135)
         )
-      }
+      )
     }
+  }
 
-    override fun onDraw(canvas: Canvas) {
-      super.onDraw(canvas)
-      for (f in flakes) {
-        paint.alpha = f.alpha
-        canvas.drawCircle(f.x, f.y, f.radius, paint)
-      }
+  override fun onDraw(canvas: Canvas) {
+    super.onDraw(canvas)
+    for (f in flakes) {
+      paint.alpha = f.alpha
+      canvas.drawCircle(f.x, f.y, f.radius, paint)
     }
+  }
 
-    override fun onDetachedFromWindow() {
-      snowHandler.removeCallbacks(tickRunnable)
-      super.onDetachedFromWindow()
-    }
+  override fun onDetachedFromWindow() {
+    snowHandler.removeCallbacks(tickRunnable)
+    super.onDetachedFromWindow()
   }
 }
