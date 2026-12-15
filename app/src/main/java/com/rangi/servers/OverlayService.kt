@@ -23,8 +23,11 @@ import java.io.File
 
 class OverlayService : Service() {
 
-  private var leftPanel: View? = null
-  private var mainPanel: View? = null
+  private var windowManager: WindowManager? = null
+  private var overlayView: View? = null
+  private var overlayParams: WindowManager.LayoutParams? = null
+  private var contentTextView: TextView? = null
+  private var isAddedToWindow = false
 
   private val colors: Map<Char, Int> = mapOf(
     '0' to Color.BLACK,
@@ -48,70 +51,90 @@ class OverlayService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (leftPanel != null || mainPanel != null) return START_STICKY
+    if (windowManager == null) {
+      windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    }
 
-    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    val dp = resources.displayMetrics.density
     val playerName = readPlayerName()
+    val formattedText = formatText(Config.buildMainOverlayText(playerName))
 
-    leftPanel = makePanel(Config.buildLeftPanelText(playerName), dp, 235, 250)
-    mainPanel = makePanel(Config.MAIN_PANEL_TEXT, dp, 275, 270)
+    if (overlayView == null) {
+      val dp = resources.displayMetrics.density
+      val built = buildLargeOverlay(dp, formattedText)
+      overlayView = built
 
-    val leftLp = WindowManager.LayoutParams(
-      WindowManager.LayoutParams.WRAP_CONTENT,
-      WindowManager.LayoutParams.WRAP_CONTENT,
-      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-      PixelFormat.TRANSLUCENT
-    ).apply {
-      gravity = Gravity.START or Gravity.CENTER_VERTICAL
-      x = (8 * dp).toInt()
+      overlayParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT
+      ).apply {
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        x = (12 * dp).toInt()
+      }
+    } else {
+      contentTextView?.text = formattedText
     }
 
-    val mainLp = WindowManager.LayoutParams(
-      WindowManager.LayoutParams.WRAP_CONTENT,
-      WindowManager.LayoutParams.WRAP_CONTENT,
-      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-      PixelFormat.TRANSLUCENT
-    ).apply {
-      gravity = Gravity.END or Gravity.CENTER_VERTICAL
-      x = (8 * dp).toInt()
-    }
-
-    wm.addView(leftPanel, leftLp)
-    wm.addView(mainPanel, mainLp)
+    showOverlay()
     return START_STICKY
   }
 
-  private fun makePanel(rawText: String, dp: Float, widthDp: Int, heightDp: Int): View {
+  private fun showOverlay() {
+    val wm = windowManager ?: return
+    val view = overlayView ?: return
+    val params = overlayParams ?: return
+
+    view.visibility = View.VISIBLE
+    if (!isAddedToWindow) {
+      try {
+        wm.addView(view, params)
+        isAddedToWindow = true
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun hideOverlayTemporarily() {
+    overlayView?.visibility = View.GONE
+  }
+
+  private fun buildLargeOverlay(dp: Float, formattedText: CharSequence): View {
     val container = LinearLayout(this)
     container.orientation = LinearLayout.VERTICAL
-    val pad = (8 * dp).toInt()
+    val pad = (12 * dp).toInt()
     container.setPadding(pad, pad, pad, pad)
     container.background = GradientDrawable().apply {
-      setColor(Color.parseColor("#D9101218"))
-      cornerRadius = 10f * dp
-      setStroke((1.5f * dp).toInt(), Color.parseColor("#7C4DFF"))
+      setColor(Color.parseColor("#E6101218"))
+      cornerRadius = 14f * dp
+      setStroke((2f * dp).toInt(), Color.parseColor("#7C4DFF"))
     }
 
     val closeBtn = TextView(this)
     closeBtn.text = "✕"
     closeBtn.setTextColor(Color.parseColor("#FF5555"))
-    closeBtn.textSize = 12f
+    closeBtn.textSize = 15f
     closeBtn.typeface = Typeface.DEFAULT_BOLD
     closeBtn.gravity = Gravity.END
-    closeBtn.setOnClickListener { stopSelf() }
+    val btnPad = (4 * dp).toInt()
+    closeBtn.setPadding(btnPad, 0, btnPad, btnPad)
+    closeBtn.setOnClickListener {
+      hideOverlayTemporarily()
+    }
     container.addView(closeBtn)
 
     val scroll = ScrollView(this)
-    scroll.layoutParams = LinearLayout.LayoutParams((widthDp * dp).toInt(), (heightDp * dp).toInt())
+    val maxWidthPx = (360 * dp).toInt()
+    val maxHeightPx = (310 * dp).toInt()
+    scroll.layoutParams = LinearLayout.LayoutParams(maxWidthPx, maxHeightPx)
 
     val tv = TextView(this)
-    tv.text = formatText(rawText)
-    tv.textSize = 9.5f
+    tv.text = formattedText
+    tv.textSize = 11f
     tv.typeface = Typeface.MONOSPACE
-    tv.setLineSpacing(0f, 1.1f)
+    tv.setLineSpacing(0f, 1.15f)
+    contentTextView = tv
 
     scroll.addView(tv)
     container.addView(scroll)
@@ -155,7 +178,8 @@ class OverlayService : Service() {
     val base = Environment.getExternalStorageDirectory()
     val paths = listOf(
       File(base, "games/com.mojang/minecraftpe/options.txt"),
-      File(base, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt")
+      File(base, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"),
+      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt")
     )
     for (file in paths) {
       try {
@@ -170,15 +194,21 @@ class OverlayService : Service() {
       } catch (_: Exception) {
       }
     }
-    return "Введите ваш никнейм"
+    return "    "
   }
 
   override fun onDestroy() {
-    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    leftPanel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-    mainPanel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-    leftPanel = null
-    mainPanel = null
+    val wm = windowManager
+    val view = overlayView
+    if (wm != null && view != null && isAddedToWindow) {
+      try {
+        wm.removeView(view)
+      } catch (_: Exception) {
+      }
+    }
+    isAddedToWindow = false
+    overlayView = null
+    contentTextView = null
     super.onDestroy()
   }
 }
