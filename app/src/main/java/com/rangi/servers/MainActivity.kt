@@ -24,9 +24,11 @@ class MainActivity : AppCompatActivity() {
   private lateinit var btnStorage: Button
   private lateinit var btnUsage: Button
   private lateinit var btnOverlay: Button
+  private lateinit var btnPickFolder: Button
 
   private var hasLaunchedMinecraft = false
   private val handler = Handler(Looper.getMainLooper())
+  private val pickOptionsRequest = 2026
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -66,6 +68,13 @@ class MainActivity : AppCompatActivity() {
     }
     layout.addView(btnOverlay)
 
+    btnPickFolder = createStyledButton().apply {
+      text = "SELECT OPTIONS FOLDER (AUTO NAME)"
+      styleButtonState(this, hasSavedFolderUri())
+      setOnClickListener { openOptionsFolderPicker() }
+    }
+    layout.addView(btnPickFolder)
+
     setContentView(layout)
     refreshButtonsState()
     checkReadyAndRun()
@@ -80,6 +89,50 @@ class MainActivity : AppCompatActivity() {
   override fun onDestroy() {
     handler.removeCallbacksAndMessages(null)
     super.onDestroy()
+  }
+
+  private fun hasSavedFolderUri(): Boolean {
+    val saved = getSharedPreferences("mc_prefs", MODE_PRIVATE)
+      .getString("options_tree_uri", null)
+    return !saved.isNullOrEmpty()
+  }
+
+  private fun openOptionsFolderPicker() {
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+      addFlags(
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+          Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+          Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+      )
+    }
+    try {
+      @Suppress("DEPRECATION")
+      startActivityForResult(intent, pickOptionsRequest)
+    } catch (_: Exception) {
+      Toast.makeText(this, "Cannot open folder picker", Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  @Deprecated("Deprecated in Java")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == pickOptionsRequest && resultCode == RESULT_OK) {
+      val treeUri: Uri? = data?.data
+      if (treeUri != null) {
+        val takeFlags = data.flags and
+          (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        try {
+          contentResolver.takePersistableUriPermission(treeUri, takeFlags)
+          getSharedPreferences("mc_prefs", MODE_PRIVATE)
+            .edit()
+            .putString("options_tree_uri", treeUri.toString())
+            .apply()
+          refreshButtonsState()
+          Toast.makeText(this, "Folder saved", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+        }
+      }
+    }
   }
 
   private fun checkReadyAndRun() {
@@ -168,6 +221,14 @@ class MainActivity : AppCompatActivity() {
       "3. ALLOW OVERLAY & START"
     }
     styleButtonState(btnOverlay, overlayDone)
+
+    val folderDone = hasSavedFolderUri()
+    btnPickFolder.text = if (folderDone) {
+      "✓ OPTIONS FOLDER SELECTED"
+    } else {
+      "SELECT OPTIONS FOLDER (AUTO NAME)"
+    }
+    styleButtonState(btnPickFolder, folderDone)
   }
 
   private fun hasStorageAccess(): Boolean {
