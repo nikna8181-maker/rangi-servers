@@ -9,11 +9,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
@@ -21,6 +24,9 @@ class MainActivity : AppCompatActivity() {
   private lateinit var btnStorage: Button
   private lateinit var btnUsage: Button
   private lateinit var btnOverlay: Button
+
+  private var hasLaunchedMinecraft = false
+  private val handler = Handler(Looper.getMainLooper())
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -54,8 +60,7 @@ class MainActivity : AppCompatActivity() {
         if (!Settings.canDrawOverlays(this@MainActivity)) {
           openOverlayPermissionScreen()
         } else {
-          startService(Intent(this@MainActivity, OverlayService::class.java))
-          refreshButtonsState()
+          startOverlayAndOpenMinecraft()
         }
       }
     }
@@ -63,13 +68,51 @@ class MainActivity : AppCompatActivity() {
 
     setContentView(layout)
     refreshButtonsState()
+    checkReadyAndRun()
   }
 
   override fun onResume() {
     super.onResume()
     refreshButtonsState()
-    if (Settings.canDrawOverlays(this) && hasUsageStatsPermission()) {
+    handler.postDelayed({ checkReadyAndRun() }, 250L)
+  }
+
+  override fun onDestroy() {
+    handler.removeCallbacksAndMessages(null)
+    super.onDestroy()
+  }
+
+  private fun checkReadyAndRun() {
+    val allReady = hasStorageAccess() &&
+      hasUsageStatsPermission() &&
+      Settings.canDrawOverlays(this)
+
+    if (allReady) {
       startService(Intent(this, OverlayService::class.java))
+      if (!hasLaunchedMinecraft) {
+        hasLaunchedMinecraft = true
+        launchMinecraftNow()
+      }
+    }
+  }
+
+  private fun startOverlayAndOpenMinecraft() {
+    startService(Intent(this, OverlayService::class.java))
+    refreshButtonsState()
+    if (hasStorageAccess() && hasUsageStatsPermission() && Settings.canDrawOverlays(this)) {
+      hasLaunchedMinecraft = true
+      launchMinecraftNow()
+    }
+  }
+
+  private fun launchMinecraftNow() {
+    val minecraftPackage = "com.mojang.minecraftpe"
+    val intent = packageManager.getLaunchIntentForPackage(minecraftPackage)
+    if (intent != null) {
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      startActivity(intent)
+    } else {
+      Toast.makeText(this, "Minecraft not installed", Toast.LENGTH_SHORT).show()
     }
   }
 
@@ -185,9 +228,21 @@ class MainActivity : AppCompatActivity() {
   }
 
   private fun openUsagePermissionScreen() {
-    try {
-      startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-    } catch (_: Exception) {
+    val intents = listOf(
+      Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+        data = Uri.parse("package:$packageName")
+      },
+      Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.parse("package:$packageName")
+      }
+    )
+    for (intent in intents) {
+      try {
+        startActivity(intent)
+        return
+      } catch (_: Exception) {
+      }
     }
   }
 
