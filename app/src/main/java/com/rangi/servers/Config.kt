@@ -6,7 +6,7 @@ object Config {
   const val SERVER_NAME = "Craft.PE"
   const val SERVER_ADDRESS = "IP:19132"
 
-  val MAIN_PANEL_TEXT: String = """
+  val MAIN_PANEL_TEXT = """
 §8==============================================
 §b§l        [ СИСТЕМА ВЫДАЧИ ПРИВИЛЕГИЙ ]
 §8==============================================
@@ -33,7 +33,10 @@ object Config {
 """.trimIndent()
 
   fun buildLeftPanelText(playerName: String): String {
-    val cleanName = playerName.trim().ifEmpty { "Введите ваш никнейм" }
+    var cleanName = playerName.trim()
+    if (cleanName.isEmpty()) {
+      cleanName = "Введите ваш никнейм"
+    }
     return """
 §8========================================
 §b§l      [ СИСТЕМА ВЫДАЧИ ПРИВИЛЕГИЙ ]
