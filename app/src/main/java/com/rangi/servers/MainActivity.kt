@@ -4,51 +4,93 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.Settings
-import android.widget.Toast
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
 
 class MainActivity : AppCompatActivity() {
 
-  override fun onCreate(b: Bundle?) {
-    super.onCreate(b)
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+
+    val layout = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(48, 80, 48, 48)
+    }
+
+    val title = TextView(this).apply {
+      text = "Overlay Setup"
+      textSize = 20f
+    }
+    layout.addView(title)
+
+    val btnStorage = Button(this).apply {
+      text = "Allow File Access (Minecraft Name)"
+      setOnClickListener { requestStorageAccess() }
+    }
+    layout.addView(btnStorage)
+
+    val btnStart = Button(this).apply {
+      text = "Start Overlay"
+      setOnClickListener {
+        if (Settings.canDrawOverlays(this@MainActivity)) {
+          startService(Intent(this@MainActivity, OverlayService::class.java))
+        } else {
+          requestOverlayAccess()
+        }
+      }
+    }
+    layout.addView(btnStart)
+
+    setContentView(layout)
+
+    requestStorageAccess()
     if (!Settings.canDrawOverlays(this)) {
-      Toast.makeText(this, "Разреши показ поверх других окон", Toast.LENGTH_LONG).show()
-      startActivity(
-        Intent(
+      requestOverlayAccess()
+    } else {
+      startService(Intent(this, OverlayService::class.java))
+    }
+  }
+
+  private fun requestStorageAccess() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      if (!Environment.isExternalStorageManager()) {
+        try {
+          val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+            data = Uri.parse("package:$packageName")
+          }
+          startActivity(intent)
+        } catch (_: Exception) {
+          try {
+            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+          } catch (_: Exception) {
+          }
+        }
+      }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      requestPermissions(
+        arrayOf(
+          android.Manifest.permission.READ_EXTERNAL_STORAGE,
+          android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ),
+        101
+      )
+    }
+  }
+
+  private fun requestOverlayAccess() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      try {
+        val intent = Intent(
           Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
           Uri.parse("package:$packageName")
         )
-      )
-      finish()
-      return
+        startActivity(intent)
+      } catch (_: Exception) {
+      }
     }
-
-    if (Build.VERSION.SDK_INT >= 33) {
-      ActivityCompat.requestPermissions(
-        this,
-        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-        1
-      )
-    }
-
-    handle(intent)
-  }
-
-  override fun onNewIntent(i: Intent) {
-    super.onNewIntent(i)
-    handle(i)
-  }
-
-  private fun handle(i: Intent?) {
-    startService(Intent(this, OverlayService::class.java))
-    val uri = Uri.parse("minecraft://?addExternalServer=${Config.SERVER_NAME}|${Config.SERVER_ADDRESS}")
-    try {
-      startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.mojang.minecraftpe"))
-    } catch (e: Exception) {
-      Toast.makeText(this, "Minecraft не установлен", Toast.LENGTH_LONG).show()
-    }
-    finish()
   }
 }
