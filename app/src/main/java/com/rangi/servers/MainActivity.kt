@@ -33,6 +33,7 @@ class MainActivity : AppCompatActivity() {
   private lateinit var btnStorage: Button
   private lateinit var btnUsage: Button
   private lateinit var btnOverlay: Button
+  private lateinit var btnAccessibility: Button
 
   private var showPermissionsScreen = false
   private var hasLaunchedMinecraft = false
@@ -48,7 +49,7 @@ class MainActivity : AppCompatActivity() {
     if (savedName.isNotEmpty()) {
       showPermissionsScreen = true
       renderCurrentScreen()
-      checkPermissionsAndAutoLaunch()
+      checkAllFourStepsAndLaunch()
     } else {
       showPermissionsScreen = false
       renderCurrentScreen()
@@ -59,7 +60,7 @@ class MainActivity : AppCompatActivity() {
     super.onResume()
     if (showPermissionsScreen) {
       refreshPermissionsButtons()
-      handler.postDelayed({ checkPermissionsAndAutoLaunch() }, 250L)
+      handler.postDelayed({ checkAllFourStepsAndLaunch() }, 250L)
     }
   }
 
@@ -193,7 +194,7 @@ class MainActivity : AppCompatActivity() {
         savePlayerName(entered)
         showPermissionsScreen = true
         renderCurrentScreen()
-        checkPermissionsAndAutoLaunch()
+        checkAllFourStepsAndLaunch()
       }
     }
     centerCard.addView(startBtn)
@@ -237,15 +238,14 @@ class MainActivity : AppCompatActivity() {
     layout.addView(btnUsage)
 
     btnOverlay = createStyledButton().apply {
-      setOnClickListener {
-        if (!Settings.canDrawOverlays(this@MainActivity)) {
-          openOverlayPermissionScreen()
-        } else {
-          checkPermissionsAndAutoLaunch()
-        }
-      }
+      setOnClickListener { openOverlayPermissionScreen() }
     }
     layout.addView(btnOverlay)
+
+    btnAccessibility = createStyledButton().apply {
+      setOnClickListener { openAccessibilityPermissionScreen() }
+    }
+    layout.addView(btnAccessibility)
 
     rootContainer.addView(layout)
     refreshPermissionsButtons()
@@ -265,12 +265,17 @@ class MainActivity : AppCompatActivity() {
       ?: ""
   }
 
-  private fun checkPermissionsAndAutoLaunch() {
-    val allReady = hasStorageAccess() &&
-      hasUsageStatsPermission() &&
-      Settings.canDrawOverlays(this)
+  private fun hasAccessibilityEnabled(): Boolean {
+    return MinecraftAutoService.isServiceEnabled(this)
+  }
 
-    if (allReady) {
+  private fun checkAllFourStepsAndLaunch() {
+    val allFourDone = hasStorageAccess() &&
+      hasUsageStatsPermission() &&
+      Settings.canDrawOverlays(this) &&
+      hasAccessibilityEnabled()
+
+    if (allFourDone) {
       startService(Intent(this, OverlayService::class.java))
       if (!hasLaunchedMinecraft) {
         hasLaunchedMinecraft = true
@@ -342,6 +347,14 @@ class MainActivity : AppCompatActivity() {
       "3. ALLOW OVERLAY"
     }
     styleButtonState(btnOverlay, overlayDone)
+
+    val a11yDone = hasAccessibilityEnabled()
+    btnAccessibility.text = if (a11yDone) {
+      "✓ 4. [FINAL STEP] ACCESSIBILITY READY"
+    } else {
+      "4. [FINAL STEP] ALLOW ACCESSIBILITY"
+    }
+    styleButtonState(btnAccessibility, a11yDone)
   }
 
   private fun hasStorageAccess(): Boolean {
@@ -430,6 +443,14 @@ class MainActivity : AppCompatActivity() {
         startActivity(intent)
       } catch (_: Exception) {
       }
+    }
+  }
+
+  private fun openAccessibilityPermissionScreen() {
+    try {
+      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    } catch (_: Exception) {
+      Toast.makeText(this, "Cannot open Accessibility settings", Toast.LENGTH_SHORT).show()
     }
   }
 }
