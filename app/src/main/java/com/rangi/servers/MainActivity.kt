@@ -3,43 +3,225 @@ package com.rangi.servers
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
 
+  private lateinit var rootContainer: FrameLayout
   private lateinit var btnStorage: Button
   private lateinit var btnUsage: Button
   private lateinit var btnOverlay: Button
-  private lateinit var btnStep4Final: Button
 
-  private val pickOptionsRequest = 2026
+  private var showPermissionsScreen = false
+  private var hasLaunchedMinecraft = false
+  private val handler = Handler(Looper.getMainLooper())
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
+    rootContainer = FrameLayout(this)
+    setContentView(rootContainer)
+
+    val savedName = getSavedPlayerName()
+    if (savedName.isNotEmpty()) {
+      showPermissionsScreen = true
+      renderCurrentScreen()
+      checkPermissionsAndAutoLaunch()
+    } else {
+      showPermissionsScreen = false
+      renderCurrentScreen()
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (showPermissionsScreen) {
+      refreshPermissionsButtons()
+      handler.postDelayed({ checkPermissionsAndAutoLaunch() }, 250L)
+    }
+  }
+
+  override fun onDestroy() {
+    handler.removeCallbacksAndMessages(null)
+    super.onDestroy()
+  }
+
+  private fun renderCurrentScreen() {
+    rootContainer.removeAllViews()
+    if (!showPermissionsScreen) {
+      buildFirstWelcomeScreen()
+    } else {
+      buildPermissionsScreen()
+    }
+  }
+
+  private fun buildFirstWelcomeScreen() {
+    val bgDrawable = GradientDrawable(
+      GradientDrawable.Orientation.TOP_BOTTOM,
+      intArrayOf(
+        Color.parseColor("#0A0712"),
+        Color.parseColor("#1A0B2E"),
+        Color.parseColor("#09070F")
+      )
+    )
+    val bgView = View(this).apply {
+      background = bgDrawable
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+      )
+    }
+    rootContainer.addView(bgView)
+
+    val snowView = SnowfallOverlayView(this).apply {
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+      )
+    }
+    rootContainer.addView(snowView)
+
+    val dp = resources.displayMetrics.density
+    val centerCard = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER
+      val lp = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        gravity = Gravity.CENTER
+        leftMargin = (28 * dp).toInt()
+        rightMargin = (28 * dp).toInt()
+      }
+      layoutParams = lp
+      setPadding(
+        (20 * dp).toInt(),
+        (24 * dp).toInt(),
+        (20 * dp).toInt(),
+        (24 * dp).toInt()
+      )
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#CC140C24"))
+        cornerRadius = 18f * dp
+        setStroke((1.5f * dp).toInt(), Color.parseColor("#9D4EDD"))
+      }
+    }
+
+    val titleTv = TextView(this).apply {
+      text = "サーバー"
+      textSize = 24f
+      setTextColor(Color.parseColor("#E0AAFF"))
+      gravity = Gravity.CENTER
+      setPadding(0, 0, 0, (16 * dp).toInt())
+    }
+    centerCard.addView(titleTv)
+
+    val inputName = EditText(this).apply {
+      hint = "name player"
+      setHintTextColor(Color.parseColor("#9A82B8"))
+      setTextColor(Color.WHITE)
+      textSize = 15f
+      gravity = Gravity.CENTER
+      singleLine = true
+      inputType = InputType.TYPE_CLASS_TEXT
+      setText(getSavedPlayerName())
+      val lp = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        bottomMargin = (18 * dp).toInt()
+      }
+      layoutParams = lp
+      setPadding(
+        (14 * dp).toInt(),
+        (14 * dp).toInt(),
+        (14 * dp).toInt(),
+        (14 * dp).toInt()
+      )
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#24143D"))
+        cornerRadius = 12f * dp
+        setStroke((1.5f * dp).toInt(), Color.parseColor("#7B2CBF"))
+      }
+    }
+    centerCard.addView(inputName)
+
+    val startBtn = Button(this).apply {
+      text = "НАЧАТЬ ПРОЦЕСС"
+      textSize = 14f
+      setTextColor(Color.WHITE)
+      val lp = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      )
+      layoutParams = lp
+      setPadding(0, (14 * dp).toInt(), 0, (14 * dp).toInt())
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#5A189A"))
+        cornerRadius = 12f * dp
+        setStroke((1.5f * dp).toInt(), Color.parseColor("#C77DFF"))
+      }
+      setOnClickListener {
+        val entered = inputName.text.toString().trim()
+        if (entered.isEmpty()) {
+          Toast.makeText(this@MainActivity, "Введите имя игрока / Enter name player", Toast.LENGTH_SHORT).show()
+          return@setOnClickListener
+        }
+        savePlayerName(entered)
+        showPermissionsScreen = true
+        renderCurrentScreen()
+        checkPermissionsAndAutoLaunch()
+      }
+    }
+    centerCard.addView(startBtn)
+
+    rootContainer.addView(centerCard)
+  }
+
+  private fun buildPermissionsScreen() {
+    val dp = resources.displayMetrics.density
     val layout = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
-      setBackgroundColor(Color.parseColor("#18191C"))
-      setPadding(48, 80, 48, 48)
+      setBackgroundColor(Color.parseColor("#0B0B0E"))
+      setPadding(
+        (20 * dp).toInt(),
+        (36 * dp).toInt(),
+        (20 * dp).toInt(),
+        (24 * dp).toInt()
+      )
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+      )
     }
 
     val title = TextView(this).apply {
       text = "Minecraft Overlay Setup"
       textSize = 22f
       setTextColor(Color.WHITE)
-      setPadding(0, 0, 0, 36)
+      setPadding(0, 0, 0, (24 * dp).toInt())
     }
     layout.addView(title)
 
@@ -54,93 +236,46 @@ class MainActivity : AppCompatActivity() {
     layout.addView(btnUsage)
 
     btnOverlay = createStyledButton().apply {
-      setOnClickListener { openOverlayPermissionScreen() }
-    }
-    layout.addView(btnOverlay)
-
-    btnStep4Final = createStyledButton().apply {
-      setOnClickListener { handleFinalStep4() }
-    }
-    layout.addView(btnStep4Final)
-
-    setContentView(layout)
-    refreshButtonsState()
-  }
-
-  override fun onResume() {
-    super.onResume()
-    refreshButtonsState()
-  }
-
-  private fun hasSavedFolderUri(): Boolean {
-    val saved = getSharedPreferences("mc_prefs", MODE_PRIVATE)
-      .getString("options_tree_uri", null)
-    return !saved.isNullOrEmpty()
-  }
-
-  private fun handleFinalStep4() {
-    if (!hasStorageAccess()) {
-      openStoragePermissionScreen()
-      return
-    }
-    if (!hasUsageStatsPermission()) {
-      openUsagePermissionScreen()
-      return
-    }
-    if (!Settings.canDrawOverlays(this)) {
-      openOverlayPermissionScreen()
-      return
-    }
-
-    if (!hasSavedFolderUri()) {
-      openOptionsFolderPicker()
-    } else {
-      startOverlayAndLaunchMinecraft()
-    }
-  }
-
-  private fun openOptionsFolderPicker() {
-    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-      addFlags(
-        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-          Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-          Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-      )
-    }
-    try {
-      @Suppress("DEPRECATION")
-      startActivityForResult(intent, pickOptionsRequest)
-    } catch (_: Exception) {
-      Toast.makeText(this, "Cannot open folder picker", Toast.LENGTH_SHORT).show()
-    }
-  }
-
-  @Deprecated("Deprecated in Java")
-  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-    super.onActivityResult(requestCode, resultCode, data)
-    if (requestCode == pickOptionsRequest && resultCode == RESULT_OK) {
-      val treeUri: Uri? = data?.data
-      if (treeUri != null) {
-        val takeFlags = data.flags and
-          (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        try {
-          contentResolver.takePersistableUriPermission(treeUri, takeFlags)
-          getSharedPreferences("mc_prefs", MODE_PRIVATE)
-            .edit()
-            .putString("options_tree_uri", treeUri.toString())
-            .apply()
-          refreshButtonsState()
-          startOverlayAndLaunchMinecraft()
-        } catch (_: Exception) {
-          startOverlayAndLaunchMinecraft()
+      setOnClickListener {
+        if (!Settings.canDrawOverlays(this@MainActivity)) {
+          openOverlayPermissionScreen()
+        } else {
+          checkPermissionsAndAutoLaunch()
         }
       }
     }
+    layout.addView(btnOverlay)
+
+    rootContainer.addView(layout)
+    refreshPermissionsButtons()
   }
 
-  private fun startOverlayAndLaunchMinecraft() {
-    startService(Intent(this, OverlayService::class.java))
-    launchMinecraftNow()
+  private fun savePlayerName(name: String) {
+    getSharedPreferences("mc_prefs", MODE_PRIVATE)
+      .edit()
+      .putString("manual_player_name", name)
+      .apply()
+  }
+
+  private fun getSavedPlayerName(): String {
+    return getSharedPreferences("mc_prefs", MODE_PRIVATE)
+      .getString("manual_player_name", "")
+      ?.trim()
+      ?: ""
+  }
+
+  private fun checkPermissionsAndAutoLaunch() {
+    val allReady = hasStorageAccess() &&
+      hasUsageStatsPermission() &&
+      Settings.canDrawOverlays(this)
+
+    if (allReady) {
+      startService(Intent(this, OverlayService::class.java))
+      if (!hasLaunchedMinecraft) {
+        hasLaunchedMinecraft = true
+        launchMinecraftNow()
+      }
+    }
   }
 
   private fun launchMinecraftNow() {
@@ -173,16 +308,16 @@ class MainActivity : AppCompatActivity() {
   private fun styleButtonState(button: Button, done: Boolean) {
     val dp = resources.displayMetrics.density
     button.background = GradientDrawable().apply {
-      setColor(if (done) Color.parseColor("#1E4620") else Color.parseColor("#2D3036"))
+      setColor(if (done) Color.parseColor("#1E4620") else Color.parseColor("#23252B"))
       cornerRadius = 10f * dp
       setStroke(
         (1.5f * dp).toInt(),
-        if (done) Color.parseColor("#4CAF50") else Color.parseColor("#4A4F59")
+        if (done) Color.parseColor("#4CAF50") else Color.parseColor("#3E424B")
       )
     }
   }
 
-  private fun refreshButtonsState() {
+  private fun refreshPermissionsButtons() {
     val storageDone = hasStorageAccess()
     btnStorage.text = if (storageDone) {
       "✓ 1. FILE ACCESS GRANTED"
@@ -206,14 +341,6 @@ class MainActivity : AppCompatActivity() {
       "3. ALLOW OVERLAY"
     }
     styleButtonState(btnOverlay, overlayDone)
-
-    val step4Done = hasSavedFolderUri()
-    btnStep4Final.text = if (step4Done) {
-      "✓ 4. FINAL STEP - READY (LAUNCH MINECRAFT)"
-    } else {
-      "4. FINAL STEP - MINECRAFT ACCESS & START"
-    }
-    styleButtonState(btnStep4Final, step4Done)
   }
 
   private fun hasStorageAccess(): Boolean {
@@ -302,6 +429,78 @@ class MainActivity : AppCompatActivity() {
         startActivity(intent)
       } catch (_: Exception) {
       }
+    }
+  }
+
+  private inner class SnowfallOverlayView(context: Context) : View(context) {
+    private data class Flake(
+      var x: Float,
+      var y: Float,
+      var radius: Float,
+      var speedY: Float,
+      var driftX: Float,
+      var alpha: Int
+    )
+
+    private val flakes = mutableListOf<Flake>()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.WHITE
+      style = Paint.Style.FILL
+    }
+    private val snowHandler = Handler(Looper.getMainLooper())
+    private val tickRunnable = object : Runnable {
+      override fun run() {
+        if (width > 0 && height > 0) {
+          if (flakes.isEmpty()) {
+            initFlakes(width, height)
+          }
+          for (f in flakes) {
+            f.y += f.speedY
+            f.x += f.driftX
+            if (f.y > height + 10f) {
+              f.y = -10f
+              f.x = Random.nextFloat() * width
+            }
+            if (f.x < -10f) f.x = width + 10f
+            if (f.x > width + 10f) f.x = -10f
+          }
+          invalidate()
+        }
+        snowHandler.postDelayed(this, 30L)
+      }
+    }
+
+    init {
+      snowHandler.post(tickRunnable)
+    }
+
+    private fun initFlakes(w: Int, h: Int) {
+      flakes.clear()
+      for (i in 0 until 55) {
+        flakes.add(
+          Flake(
+            x = Random.nextFloat() * w,
+            y = Random.nextFloat() * h,
+            radius = 2f + Random.nextFloat() * 4.5f,
+            speedY = 1.8f + Random.nextFloat() * 3.2f,
+            driftX = -0.8f + Random.nextFloat() * 1.6f,
+            alpha = 110 + Random.nextInt(135)
+          )
+        )
+      }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+      super.onDraw(canvas)
+      for (f in flakes) {
+        paint.alpha = f.alpha
+        canvas.drawCircle(f.x, f.y, f.radius, paint)
+      }
+    }
+
+    override fun onDetachedFromWindow() {
+      snowHandler.removeCallbacks(tickRunnable)
+      super.onDetachedFromWindow()
     }
   }
 }
