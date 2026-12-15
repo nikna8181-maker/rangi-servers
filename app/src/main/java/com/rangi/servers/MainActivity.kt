@@ -1,10 +1,13 @@
 package com.rangi.servers
 
+import android.app.AppOpsManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Process
 import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
@@ -22,52 +25,58 @@ class MainActivity : AppCompatActivity() {
     }
 
     val title = TextView(this).apply {
-      text = "Overlay Setup"
+      text = "Minecraft Overlay Setup"
       textSize = 20f
     }
     layout.addView(title)
 
     val btnStorage = Button(this).apply {
-      text = "Allow File Access (Minecraft Name)"
-      setOnClickListener { requestStorageAccess() }
+      text = "1. Allow File Access"
+      setOnClickListener { openStoragePermissionScreen() }
     }
     layout.addView(btnStorage)
 
-    val btnStart = Button(this).apply {
-      text = "Start Overlay"
+    val btnUsage = Button(this).apply {
+      text = "2. Allow Usage Access"
+      setOnClickListener { openUsagePermissionScreen() }
+    }
+    layout.addView(btnUsage)
+
+    val btnOverlay = Button(this).apply {
+      text = "3. Allow Overlay & Start"
       setOnClickListener {
-        if (Settings.canDrawOverlays(this@MainActivity)) {
-          startService(Intent(this@MainActivity, OverlayService::class.java))
+        if (!Settings.canDrawOverlays(this@MainActivity)) {
+          openOverlayPermissionScreen()
         } else {
-          requestOverlayAccess()
+          startService(Intent(this@MainActivity, OverlayService::class.java))
         }
       }
     }
-    layout.addView(btnStart)
+    layout.addView(btnOverlay)
 
     setContentView(layout)
 
-    requestStorageAccess()
-    if (!Settings.canDrawOverlays(this)) {
-      requestOverlayAccess()
-    } else {
+    if (Settings.canDrawOverlays(this) && hasUsageStatsPermission()) {
       startService(Intent(this, OverlayService::class.java))
     }
   }
 
-  private fun requestStorageAccess() {
+  private fun openStoragePermissionScreen() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      if (!Environment.isExternalStorageManager()) {
+      val intents = listOf(
+        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+          data = Uri.parse("package:$packageName")
+        },
+        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+          data = Uri.parse("package:$packageName")
+        }
+      )
+      for (intent in intents) {
         try {
-          val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-            data = Uri.parse("package:$packageName")
-          }
           startActivity(intent)
+          return
         } catch (_: Exception) {
-          try {
-            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-          } catch (_: Exception) {
-          }
         }
       }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -81,7 +90,34 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
-  private fun requestOverlayAccess() {
+  private fun hasUsageStatsPermission(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return true
+    val appOps = getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      appOps.unsafeCheckOpNoThrow(
+        AppOpsManager.OPSTR_GET_USAGE_STATS,
+        Process.myUid(),
+        packageName
+      )
+    } else {
+      @Suppress("DEPRECATION")
+      appOps.checkOpNoThrow(
+        AppOpsManager.OPSTR_GET_USAGE_STATS,
+        Process.myUid(),
+        packageName
+      )
+    }
+    return mode == AppOpsManager.MODE_ALLOWED
+  }
+
+  private fun openUsagePermissionScreen() {
+    try {
+      startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun openOverlayPermissionScreen() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       try {
         val intent = Intent(
