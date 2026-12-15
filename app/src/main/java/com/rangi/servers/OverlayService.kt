@@ -10,7 +10,6 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -28,7 +27,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.io.File
 import kotlin.math.abs
 
 class OverlayService : Service() {
@@ -212,7 +210,7 @@ class OverlayService : Service() {
   }
 
   private fun refreshFormattedText() {
-    detectedPlayerName = readPlayerNameFromFiles()
+    detectedPlayerName = readPlayerNameFromPrefs()
     val raw = Config.buildMainOverlayText(detectedPlayerName, currentInputText)
     contentTextView?.text = formatText(raw)
   }
@@ -387,88 +385,11 @@ class OverlayService : Service() {
     return out
   }
 
-  private fun readPlayerNameFromFiles(): String {
-    val base = Environment.getExternalStorageDirectory()
-    val candidateFiles = mutableListOf(
-      File(base, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"),
-      File("/storage/emulated/0/Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"),
-      File(base, "games/com.mojang/minecraftpe/options.txt"),
-      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt"),
-      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/options.txt"),
-      File(base, "games/com.mojang/options.txt")
-    )
-
-    getExternalFilesDirs(null).forEach { dir ->
-      if (dir != null) {
-        candidateFiles.add(File(dir, "games/com.mojang/minecraftpe/options.txt"))
-        val androidRoot = dir.parentFile?.parentFile?.parentFile
-        if (androidRoot != null) {
-          candidateFiles.add(File(androidRoot, "media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt"))
-          candidateFiles.add(File(androidRoot, "data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"))
-        }
-      }
-    }
-
-    for (file in candidateFiles) {
-      val name = extractNameFromOptionsFile(file)
-      if (name.isNotEmpty()) return name
-    }
-
-    val searchRoots = listOf(
-      File(base, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe"),
-      File(base, "Android/data/com.mojang.minecraftpe/files"),
-      File(base, "games/com.mojang"),
-      File(base, "Android/media/com.mojang.minecraftpe")
-    )
-    for (root in searchRoots) {
-      val found = findOptionsFileRecursive(root, depth = 0, maxDepth = 4)
-      if (found != null) {
-        val name = extractNameFromOptionsFile(found)
-        if (name.isNotEmpty()) return name
-      }
-    }
-
-    return ""
-  }
-
-  private fun findOptionsFileRecursive(dir: File, depth: Int, maxDepth: Int): File? {
-    if (depth > maxDepth || !dir.exists() || !dir.isDirectory) return null
-    val children = try {
-      dir.listFiles()
-    } catch (_: Exception) {
-      null
-    } ?: return null
-
-    for (child in children) {
-      if (child.isFile && child.name.equals("options.txt", ignoreCase = true)) {
-        return child
-      }
-    }
-    for (child in children) {
-      if (child.isDirectory) {
-        val match = findOptionsFileRecursive(child, depth + 1, maxDepth)
-        if (match != null) return match
-      }
-    }
-    return null
-  }
-
-  private fun extractNameFromOptionsFile(file: File): String {
-    return try {
-      if (!file.exists()) return ""
-      file.bufferedReader().useLines { lines ->
-        for (line in lines) {
-          val trimmed = line.trim()
-          if (trimmed.startsWith("mp_username:", ignoreCase = true)) {
-            val value = trimmed.substringAfter(":").trim()
-            if (value.isNotEmpty()) return value
-          }
-        }
-        ""
-      }
-    } catch (_: Exception) {
-      ""
-    }
+  private fun readPlayerNameFromPrefs(): String {
+    return getSharedPreferences("mc_prefs", Context.MODE_PRIVATE)
+      .getString("manual_player_name", "")
+      ?.trim()
+      ?: ""
   }
 
   override fun onDestroy() {
