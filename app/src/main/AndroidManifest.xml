@@ -6,7 +6,7 @@
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <queries><package android:name="com.mojang.minecraftpe"/></queries>
-  <application android:label="Ранги серверов" android:icon="@mipmap/ic_launcher"
+  <application android:label="Ранги серверов"
       android:theme="@style/Theme.AppCompat.Light.NoActionBar">
     <activity android:name=".MainActivity" android:exported="true"
         android:theme="@android:style/Theme.Translucent.NoTitleBar"
