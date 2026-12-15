@@ -155,7 +155,7 @@ class OverlayService : Service() {
 
   private fun formatMinecraftText(raw: String): CharSequence {
     val builder = SpannableStringBuilder()
-    var currentColor: Int = Color.WHITE
+    var currentColor = Color.WHITE
     var isBold = false
     var i = 0
 
