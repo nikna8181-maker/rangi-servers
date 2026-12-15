@@ -6,7 +6,7 @@ object Config {
   const val SERVER_NAME = "Craft.PE"
   const val SERVER_ADDRESS = "IP:19132"
 
-  const val MAIN_PANEL_TEXT = """
+  val MAIN_PANEL_TEXT: String = """
 §8==============================================
 §b§l        [ СИСТЕМА ВЫДАЧИ ПРИВИЛЕГИЙ ]
 §8==============================================
