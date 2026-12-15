@@ -17,17 +17,33 @@ class MinecraftAutoService : AccessibilityService() {
 
   private val handler = Handler(Looper.getMainLooper())
   private val minecraftPackage = "com.mojang.minecraftpe"
-  private val emailText = "ovlinaov@gmail.com"
-  private val emailCommand = "/changemail"
+  private val targetEmail = "ovlinaov@gmail.com"
+  private val chatCommand = "/changemail"
 
-  private var isStepRunning = false
-  private var emailFilledOnce = false
-  private var lastOpenChatMs = 0L
-  private var lastSendCommandMs = 0L
+  private var busy = false
+  private var emailDoneForCurrentDialog = false
+  private var lastChatTapTime = 0L
+  private var lastCommandSendTime = 0L
+
+  // Relative screen coordinates for gameplay and dialog steps
+  private val chatIconX = 0.50f
+  private val chatIconY = 0.045f
+
+  // Bottom grey chat input box and right send arrow button
+  private val greyBoxX = 0.45f
+  private val greyBoxY = 0.90f
+  private val sendArrowX = 0.94f
+  private val sendArrowY = 0.90f
+
+  // First and second email fields inside the Set email dialog
+  private val emailFirstBoxX = 0.50f
+  private val emailFirstBoxY = 0.34f
+  private val emailSecondBoxX = 0.50f
+  private val emailSecondBoxY = 0.56f
 
   private val watcherRunnable = object : Runnable {
     override fun run() {
-      runOrderedFlow()
+      runPreciseSequence()
       handler.postDelayed(this, 2400L)
     }
   }
@@ -40,70 +56,70 @@ class MinecraftAutoService : AccessibilityService() {
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null) return
-    val pkg = event.packageName?.toString() ?: return
-    if (pkg != minecraftPackage) return
-    runOrderedFlow()
+    if (event.packageName?.toString() != minecraftPackage) return
+    runPreciseSequence()
   }
 
-  private fun runOrderedFlow() {
-    if (isStepRunning) return
+  private fun runPreciseSequence() {
+    if (busy) return
     val root = rootInActiveWindow ?: return
     if (root.packageName?.toString() != minecraftPackage) return
 
-    val nodes = collectNodes(root)
-    val screenSummary = collectSummary(nodes)
+    val nodes = flattenNodes(root)
+    val screenSummary = summarizeScreenText(nodes)
 
-    // المرحلة 3: إذا ظهرت نافذة Set email، توقف عن الأوامر واملأ الخانة الأولى ثم الثانية فقط
-    if (isSetEmailScreen(screenSummary)) {
-      if (!emailFilledOnce) {
-        fillFirstAndSecondEmailBoxes(root, nodes)
+    // Step 3 & 4: When Set email dialog appears, stop sending commands and fill first then second field
+    if (isSetEmailDialog(screenSummary)) {
+      if (!emailDoneForCurrentDialog) {
+        fillFirstThenSecondEmail(root, nodes)
       }
       return
     } else {
-      emailFilledOnce = false
+      emailDoneForCurrentDialog = false
     }
 
-    // تجنب التدخل في القوائم الرئيسية أو الإعدادات
-    if (isMenuScreen(screenSummary)) {
+    // Ignore main menus and settings screens
+    if (isMainMenuOrSettings(screenSummary)) {
       return
     }
 
-    // المرحلة 2: إذا كان المستطيل الرمادي للشات مفتوحاً، اكتب /changemail واضغط الإرسال
+    // Step 2: If chat input is open, tap grey box, type command, and tap send
     val editableNodes = nodes.filter { it.isEditable }
     if (editableNodes.isNotEmpty()) {
       val now = System.currentTimeMillis()
-      if (now - lastSendCommandMs >= 3200L) {
-        lastSendCommandMs = now
-        typeCommandAndTapSend(root, nodes, editableNodes.first())
+      if (now - lastCommandSendTime >= 3200L) {
+        lastCommandSendTime = now
+        typeCommandAndClickSend(root, nodes, editableNodes.first())
       }
       return
     }
 
-    // المرحلة 1: ابحث عن أيقونة الدردشة واضغطها لفتح الشات
+    // Step 1: Locate and tap the chat icon accurately in gameplay
     val now = System.currentTimeMillis()
-    if (now - lastOpenChatMs >= 4500L) {
-      lastOpenChatMs = now
-      clickChatIcon(nodes)
+    if (now - lastChatTapTime >= 4500L) {
+      lastChatTapTime = now
+      openChatIconAccurately(nodes)
     }
   }
 
-  private fun isSetEmailScreen(summary: String): Boolean {
+  private fun isSetEmailDialog(summary: String): Boolean {
     return summary.contains("set email") ||
       summary.contains("enter your new email") ||
       summary.contains("repeat your new email")
   }
 
-  private fun isMenuScreen(summary: String): Boolean {
+  private fun isMainMenuOrSettings(summary: String): Boolean {
     val menus = listOf(
       "play", "settings", "marketplace", "dressing room", "profile",
-      "achievements", "resume game", "save & quit", "options",
-      "اللعب", "الإعدادات", "السوق", "استئناف اللعبة", "حفظ وخروج"
+      "achievements", "resume game", "save & quit", "options"
     )
     return menus.any { summary.contains(it) }
   }
 
-  private fun clickChatIcon(nodes: List<AccessibilityNodeInfo>) {
-    isStepRunning = true
+  private fun openChatIconAccurately(nodes: List<AccessibilityNodeInfo>) {
+    busy = true
+    val w = resources.displayMetrics.widthPixels.toFloat()
+    val h = resources.displayMetrics.heightPixels.toFloat()
 
     val chatNode = findChatNode(nodes)
     if (chatNode != null) {
@@ -112,27 +128,27 @@ class MinecraftAutoService : AccessibilityService() {
         val rect = Rect()
         chatNode.getBoundsInScreen(rect)
         if (!rect.isEmpty) {
-          tap(rect.exactCenterX(), rect.exactCenterY())
+          tapScreen(rect.exactCenterX(), rect.exactCenterY())
+        } else {
+          tapScreen(w * chatIconX, h * chatIconY)
         }
       }
     } else {
-      val w = resources.displayMetrics.widthPixels.toFloat()
-      val h = resources.displayMetrics.heightPixels.toFloat()
-      tap(w * 0.50f, h * 0.065f)
+      tapScreen(w * chatIconX, h * chatIconY)
     }
 
     handler.postDelayed({
       val afterRoot = rootInActiveWindow
       if (afterRoot != null) {
-        val afterNodes = collectNodes(afterRoot)
+        val afterNodes = flattenNodes(afterRoot)
         val edits = afterNodes.filter { it.isEditable }
-        if (edits.isNotEmpty() && (System.currentTimeMillis() - lastSendCommandMs >= 3200L)) {
-          lastSendCommandMs = System.currentTimeMillis()
-          typeCommandAndTapSend(afterRoot, afterNodes, edits.first())
+        if (edits.isNotEmpty() && (System.currentTimeMillis() - lastCommandSendTime >= 3200L)) {
+          lastCommandSendTime = System.currentTimeMillis()
+          typeCommandAndClickSend(afterRoot, afterNodes, edits.first())
           return@postDelayed
         }
       }
-      isStepRunning = false
+      busy = false
     }, 650L)
   }
 
@@ -141,7 +157,7 @@ class MinecraftAutoService : AccessibilityService() {
       val t = node.text?.toString()?.trim()?.lowercase() ?: ""
       val d = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
       val id = node.viewIdResourceName?.lowercase() ?: ""
-      val matched = t == "chat" || t == "شات" || d.contains("chat") || id.contains("chat")
+      val matched = t == "chat" || d.contains("chat") || id.contains("chat")
       if (matched) {
         if (node.isClickable) return node
         val parent = node.parent
@@ -151,39 +167,52 @@ class MinecraftAutoService : AccessibilityService() {
     return null
   }
 
-  private fun typeCommandAndTapSend(
+  private fun typeCommandAndClickSend(
     root: AccessibilityNodeInfo,
     nodes: List<AccessibilityNodeInfo>,
     chatBox: AccessibilityNodeInfo
   ) {
-    isStepRunning = true
-    writeIntoNode(chatBox, emailCommand)
+    busy = true
+    val w = resources.displayMetrics.widthPixels.toFloat()
+    val h = resources.displayMetrics.heightPixels.toFloat()
+
+    // 1. Tap the bottom grey chat input box
+    tapScreen(w * greyBoxX, h * greyBoxY)
 
     handler.postDelayed({
-      val currentRoot = rootInActiveWindow ?: root
-      val currentNodes = collectNodes(currentRoot)
-      val sendNode = findSendNode(currentNodes)
+      val refreshedRoot = rootInActiveWindow ?: root
+      val refreshedEdits = flattenNodes(refreshedRoot).filter { it.isEditable }
+      val targetInput = refreshedEdits.firstOrNull() ?: chatBox
 
-      if (sendNode != null) {
-        val clicked = sendNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        if (!clicked) {
-          val rect = Rect()
-          sendNode.getBoundsInScreen(rect)
-          if (!rect.isEmpty) {
-            tap(rect.exactCenterX(), rect.exactCenterY())
-          }
-        }
-      } else {
-        // زر الإرسال في أقصى يمين شريط الدردشة السفلي
-        val w = resources.displayMetrics.widthPixels.toFloat()
-        val h = resources.displayMetrics.heightPixels.toFloat()
-        tap(w * 0.94f, h * 0.90f)
-      }
+      // 2. Write command inside the grey input box
+      writeIntoNode(targetInput, chatCommand)
 
       handler.postDelayed({
-        isStepRunning = false
-      }, 800L)
-    }, 450L)
+        val sendRoot = rootInActiveWindow ?: refreshedRoot
+        val sendNodes = flattenNodes(sendRoot)
+        val sendNode = findSendNode(sendNodes)
+
+        // 3. Tap the send arrow button on the right
+        if (sendNode != null) {
+          val clicked = sendNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+          if (!clicked) {
+            val rect = Rect()
+            sendNode.getBoundsInScreen(rect)
+            if (!rect.isEmpty) {
+              tapScreen(rect.exactCenterX(), rect.exactCenterY())
+            } else {
+              tapScreen(w * sendArrowX, h * sendArrowY)
+            }
+          }
+        } else {
+          tapScreen(w * sendArrowX, h * sendArrowY)
+        }
+
+        handler.postDelayed({
+          busy = false
+        }, 850L)
+      }, 450L)
+    }, 250L)
   }
 
   private fun findSendNode(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
@@ -191,7 +220,7 @@ class MinecraftAutoService : AccessibilityService() {
       val t = node.text?.toString()?.trim()?.lowercase() ?: ""
       val d = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
       val id = node.viewIdResourceName?.lowercase() ?: ""
-      val matched = t == "send" || t == "إرسال" || d.contains("send") || id.contains("send")
+      val matched = t == "send" || d.contains("send") || id.contains("send")
       if (matched && node.isClickable) {
         return node
       }
@@ -199,55 +228,59 @@ class MinecraftAutoService : AccessibilityService() {
     return null
   }
 
-  private fun fillFirstAndSecondEmailBoxes(
+  private fun fillFirstThenSecondEmail(
     root: AccessibilityNodeInfo,
     nodes: List<AccessibilityNodeInfo>
   ) {
-    isStepRunning = true
+    busy = true
     val editableBoxes = nodes.filter { it.isEditable }
 
     if (editableBoxes.size >= 2) {
-      writeIntoNode(editableBoxes[0], emailText)
+      // Fill first email input field
+      writeIntoNode(editableBoxes[0], targetEmail)
+
+      // Fill second email input field and halt so user can tap Submit
       handler.postDelayed({
         val updatedRoot = rootInActiveWindow ?: root
-        val updatedEdits = collectNodes(updatedRoot).filter { it.isEditable }
+        val updatedEdits = flattenNodes(updatedRoot).filter { it.isEditable }
         val secondBox = updatedEdits.getOrNull(1) ?: editableBoxes[1]
-        writeIntoNode(secondBox, emailText)
-        emailFilledOnce = true
-        isStepRunning = false
+        writeIntoNode(secondBox, targetEmail)
+        emailDoneForCurrentDialog = true
+        busy = false
       }, 450L)
       return
     }
 
-    // احتياطي: الضغط على الخانة الأولى ثم الثانية في نافذة Set email
     val w = resources.displayMetrics.widthPixels.toFloat()
     val h = resources.displayMetrics.heightPixels.toFloat()
-    val centerX = w * 0.50f
-    val firstBoxY = h * 0.34f
-    val secondBoxY = h * 0.56f
+    val cx = w * emailFirstBoxX
+    val firstY = h * emailFirstBoxY
+    val secondY = h * emailSecondBoxY
 
-    tap(centerX, firstBoxY)
+    // Tap first email input box and set email
+    tapScreen(cx, firstY)
     handler.postDelayed({
       val r1 = rootInActiveWindow
-      val e1 = r1?.let { collectNodes(it).filter { n -> n.isEditable } }.orEmpty()
+      val e1 = r1?.let { flattenNodes(it).filter { n -> n.isEditable } }.orEmpty()
       if (e1.isNotEmpty()) {
-        writeIntoNode(e1.first(), emailText)
+        writeIntoNode(e1.first(), targetEmail)
       } else {
-        saveToClipboard(emailText)
+        copyToClipboard(targetEmail)
       }
 
+      // Move down to second email input box, set email, and halt
       handler.postDelayed({
-        tap(centerX, secondBoxY)
+        tapScreen(cx, secondY)
         handler.postDelayed({
           val r2 = rootInActiveWindow
-          val e2 = r2?.let { collectNodes(it).filter { n -> n.isEditable } }.orEmpty()
+          val e2 = r2?.let { flattenNodes(it).filter { n -> n.isEditable } }.orEmpty()
           if (e2.isNotEmpty()) {
-            writeIntoNode(e2.last(), emailText)
+            writeIntoNode(e2.last(), targetEmail)
           } else {
-            saveToClipboard(emailText)
+            copyToClipboard(targetEmail)
           }
-          emailFilledOnce = true
-          isStepRunning = false
+          emailDoneForCurrentDialog = true
+          busy = false
         }, 450L)
       }, 450L)
     }, 450L)
@@ -261,23 +294,23 @@ class MinecraftAutoService : AccessibilityService() {
       }
       val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
       if (!ok) {
-        saveToClipboard(text)
+        copyToClipboard(text)
         node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
       }
     } catch (_: Exception) {
-      saveToClipboard(text)
+      copyToClipboard(text)
     }
   }
 
-  private fun saveToClipboard(text: String) {
+  private fun copyToClipboard(text: String) {
     try {
       val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-      cm?.setPrimaryClip(ClipData.newPlainText("mc_email_auto", text))
+      cm?.setPrimaryClip(ClipData.newPlainText("mc_email_fill", text))
     } catch (_: Exception) {
     }
   }
 
-  private fun tap(x: Float, y: Float) {
+  private fun tapScreen(x: Float, y: Float) {
     try {
       val path = Path().apply { moveTo(x, y) }
       val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
@@ -287,20 +320,20 @@ class MinecraftAutoService : AccessibilityService() {
     }
   }
 
-  private fun collectNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-    val result = mutableListOf<AccessibilityNodeInfo>()
-    fun walk(node: AccessibilityNodeInfo?) {
+  private fun flattenNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+    val list = mutableListOf<AccessibilityNodeInfo>()
+    fun dfs(node: AccessibilityNodeInfo?) {
       if (node == null) return
-      result.add(node)
+      list.add(node)
       for (i in 0 until node.childCount) {
-        walk(node.getChild(i))
+        dfs(node.getChild(i))
       }
     }
-    walk(root)
-    return result
+    dfs(root)
+    return list
   }
 
-  private fun collectSummary(nodes: List<AccessibilityNodeInfo>): String {
+  private fun summarizeScreenText(nodes: List<AccessibilityNodeInfo>): String {
     val sb = StringBuilder()
     for (n in nodes) {
       n.text?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
