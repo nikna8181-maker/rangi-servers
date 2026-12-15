@@ -3,6 +3,8 @@ package com.rangi.servers
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,48 +18,120 @@ import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
 
+  private lateinit var btnStorage: Button
+  private lateinit var btnUsage: Button
+  private lateinit var btnOverlay: Button
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
     val layout = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
+      setBackgroundColor(Color.parseColor("#18191C"))
       setPadding(48, 80, 48, 48)
     }
 
     val title = TextView(this).apply {
       text = "Minecraft Overlay Setup"
-      textSize = 20f
+      textSize = 22f
+      setTextColor(Color.WHITE)
+      setPadding(0, 0, 0, 36)
     }
     layout.addView(title)
 
-    val btnStorage = Button(this).apply {
-      text = "1. Allow File Access"
+    btnStorage = createStyledButton().apply {
       setOnClickListener { openStoragePermissionScreen() }
     }
     layout.addView(btnStorage)
 
-    val btnUsage = Button(this).apply {
-      text = "2. Allow Usage Access"
+    btnUsage = createStyledButton().apply {
       setOnClickListener { openUsagePermissionScreen() }
     }
     layout.addView(btnUsage)
 
-    val btnOverlay = Button(this).apply {
-      text = "3. Allow Overlay & Start"
+    btnOverlay = createStyledButton().apply {
       setOnClickListener {
         if (!Settings.canDrawOverlays(this@MainActivity)) {
           openOverlayPermissionScreen()
         } else {
           startService(Intent(this@MainActivity, OverlayService::class.java))
+          refreshButtonsState()
         }
       }
     }
     layout.addView(btnOverlay)
 
     setContentView(layout)
+    refreshButtonsState()
+  }
 
+  override fun onResume() {
+    super.onResume()
+    refreshButtonsState()
     if (Settings.canDrawOverlays(this) && hasUsageStatsPermission()) {
       startService(Intent(this, OverlayService::class.java))
+    }
+  }
+
+  private fun createStyledButton(): Button {
+    val dp = resources.displayMetrics.density
+    return Button(this).apply {
+      textSize = 14f
+      setTextColor(Color.WHITE)
+      val lp = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        bottomMargin = (14 * dp).toInt()
+      }
+      layoutParams = lp
+      setPadding(0, (14 * dp).toInt(), 0, (14 * dp).toInt())
+    }
+  }
+
+  private fun styleButtonState(button: Button, done: Boolean) {
+    val dp = resources.displayMetrics.density
+    button.background = GradientDrawable().apply {
+      setColor(if (done) Color.parseColor("#1E4620") else Color.parseColor("#2D3036"))
+      cornerRadius = 10f * dp
+      setStroke(
+        (1.5f * dp).toInt(),
+        if (done) Color.parseColor("#4CAF50") else Color.parseColor("#4A4F59")
+      )
+    }
+  }
+
+  private fun refreshButtonsState() {
+    val storageDone = hasStorageAccess()
+    btnStorage.text = if (storageDone) {
+      "✓ 1. FILE ACCESS GRANTED"
+    } else {
+      "1. ALLOW FILE ACCESS"
+    }
+    styleButtonState(btnStorage, storageDone)
+
+    val usageDone = hasUsageStatsPermission()
+    btnUsage.text = if (usageDone) {
+      "✓ 2. USAGE ACCESS GRANTED"
+    } else {
+      "2. ALLOW USAGE ACCESS"
+    }
+    styleButtonState(btnUsage, usageDone)
+
+    val overlayDone = Settings.canDrawOverlays(this)
+    btnOverlay.text = if (overlayDone) {
+      "✓ 3. OVERLAY READY & RUNNING"
+    } else {
+      "3. ALLOW OVERLAY & START"
+    }
+    styleButtonState(btnOverlay, overlayDone)
+  }
+
+  private fun hasStorageAccess(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      Environment.isExternalStorageManager()
+    } else {
+      true
     }
   }
 
