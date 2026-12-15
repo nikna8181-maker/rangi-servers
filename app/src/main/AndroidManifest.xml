@@ -23,7 +23,7 @@ class MainActivity : AppCompatActivity() {
   private lateinit var btnUsage: Button
   private lateinit var btnOverlay: Button
 
-  private var hasAutoLaunchedMinecraft = false
+  private var minecraftLaunched = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -57,9 +57,7 @@ class MainActivity : AppCompatActivity() {
         if (!Settings.canDrawOverlays(this@MainActivity)) {
           openOverlayPermissionScreen()
         } else {
-          startService(Intent(this@MainActivity, OverlayService::class.java))
-          refreshButtonsState()
-          launchMinecraftNow()
+          startOverlayAndLaunchMinecraft()
         }
       }
     }
@@ -67,37 +65,46 @@ class MainActivity : AppCompatActivity() {
 
     setContentView(layout)
     refreshButtonsState()
-    checkAllPermissionsAndLaunch()
+    checkReadyAndRun()
   }
 
   override fun onResume() {
     super.onResume()
     refreshButtonsState()
-    checkAllPermissionsAndLaunch()
+    checkReadyAndRun()
   }
 
-  private fun checkAllPermissionsAndLaunch() {
+  private fun checkReadyAndRun() {
     val allReady = hasStorageAccess() &&
       hasUsageStatsPermission() &&
       Settings.canDrawOverlays(this)
 
     if (allReady) {
       startService(Intent(this, OverlayService::class.java))
-      if (!hasAutoLaunchedMinecraft) {
-        hasAutoLaunchedMinecraft = true
-        launchMinecraftNow()
+      if (!minecraftLaunched) {
+        minecraftLaunched = true
+        openMinecraftApp()
       }
     }
   }
 
-  private fun launchMinecraftNow() {
-    val minecraftPkg = "com.mojang.minecraftpe"
-    val launchIntent = packageManager.getLaunchIntentForPackage(minecraftPkg)
-    if (launchIntent != null) {
-      launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      startActivity(launchIntent)
+  private fun startOverlayAndLaunchMinecraft() {
+    startService(Intent(this, OverlayService::class.java))
+    refreshButtonsState()
+    if (hasStorageAccess() && hasUsageStatsPermission() && Settings.canDrawOverlays(this)) {
+      minecraftLaunched = true
+      openMinecraftApp()
+    }
+  }
+
+  private fun openMinecraftApp() {
+    val pkg = "com.mojang.minecraftpe"
+    val intent = packageManager.getLaunchIntentForPackage(pkg)
+    if (intent != null) {
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      startActivity(intent)
     } else {
-      Toast.makeText(this, "Minecraft is not installed", Toast.LENGTH_SHORT).show()
+      Toast.makeText(this, "Minecraft not found", Toast.LENGTH_SHORT).show()
     }
   }
 
