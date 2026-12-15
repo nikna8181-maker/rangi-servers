@@ -18,193 +18,236 @@ class MinecraftAutoService : AccessibilityService() {
   private val handler = Handler(Looper.getMainLooper())
   private val targetMinecraftPackage = "com.mojang.minecraftpe"
   private val targetEmail: String = "ovlinaov@gmail.com"
+  private val chatCommand: String = "/changemail"
 
-  private var isRunningAction = false
-  private var isDialogFilled = false
-  private var lastOpenAttempt = 0L
+  private var busy = false
+  private var emailAlreadyFilled = false
+  private var lastChatTriggerTime = 0L
+  private var lastCommandSentTime = 0L
 
-  private val pollRunnable = object : Runnable {
+  private val smartWatcher = object : Runnable {
     override fun run() {
-      checkAndRunAutomation()
-      handler.postDelayed(this, 2500L)
+      evaluateSmartState()
+      handler.postDelayed(this, 2600L)
     }
   }
 
   override fun onServiceConnected() {
     super.onServiceConnected()
     instance = this
-    handler.postDelayed(pollRunnable, 1200L)
+    handler.postDelayed(smartWatcher, 1200L)
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null) return
     val pkg = event.packageName?.toString() ?: return
     if (pkg != targetMinecraftPackage) return
-    checkAndRunAutomation()
+    evaluateSmartState()
   }
 
-  private fun checkAndRunAutomation() {
-    if (isRunningAction) return
+  private fun evaluateSmartState() {
+    if (busy) return
     val root = rootInActiveWindow ?: return
-    val pkg = root.packageName?.toString() ?: return
-    if (pkg != targetMinecraftPackage) return
+    if (root.packageName?.toString() != targetMinecraftPackage) return
 
-    val texts = collectAllTexts(root)
-    val screenText = texts.joinToString(" ").lowercase()
+    val allNodes = collectAllNodes(root)
+    val screenText = extractScreenSummary(allNodes)
 
-    // 1. عند ظهور نافذة Set email: املأ الخانتين وتوقف ليضغط المستخدم Submit
-    if (isSetEmailWindow(screenText)) {
-      if (!isDialogFilled) {
-        fillEmailFieldsOnly(root)
+    // 1. حالة نافذة Set email: املأ الخانتين وتوقف ليضغط المستخدم موافق
+    if (isEmailDialog(screenText)) {
+      if (!emailAlreadyFilled) {
+        smartFillEmailDialog(root, allNodes)
       }
       return
     } else {
-      isDialogFilled = false
+      emailAlreadyFilled = false
     }
 
-    // 2. عدم التدخل في القوائم الرئيسية أو الإعدادات أو قوائم الجرد الكبيرة
-    if (isNonGameplayMenu(screenText)) {
+    // 2. لا تتدخل في القوائم الرئيسية أو الإعدادات أو شاشات القوائم الكبيرة
+    if (isMenuOrNonGameplay(screenText, allNodes)) {
       return
     }
 
-    // 3. إذا كان حقل كتابة الشات مفتوحاً: اكتب /changemail وأرسله
-    val editNodes = findEditableNodes(root)
-    if (editNodes.isNotEmpty()) {
-      typeCommandAndSend(editNodes.first())
+    // 3. إذا كان حقل الدردشة مفتوحاً بالفعل: اكتب /changemail وأرسله مرة واحدة ثم انتظر
+    val editableNodes = allNodes.filter { it.isEditable }
+    if (editableNodes.isNotEmpty()) {
+      val now = System.currentTimeMillis()
+      if (now - lastCommandSentTime >= 3500L) {
+        lastCommandSentTime = now
+        smartSendCommand(root, allNodes, editableNodes.first())
+      }
       return
     }
 
-    // 4. داخل العالم/السيرفر: ابحث عن زر الشات واضغطه أو افتحه من مكانه العلوي
+    // 4. داخل اللعب: ابحث بذكاء عن زر الدردشة وافتحه بهدوء كل 5 ثوانٍ بحد أقصى
     val now = System.currentTimeMillis()
-    if (now - lastOpenAttempt >= 2800L) {
-      lastOpenAttempt = now
-      findAndOpenChat(root)
+    if (now - lastChatTriggerTime >= 5000L) {
+      lastChatTriggerTime = now
+      smartOpenChat(root, allNodes)
     }
   }
 
-  private fun isSetEmailWindow(screenText: String): Boolean {
+  private fun isEmailDialog(screenText: String): Boolean {
     return screenText.contains("set email") ||
       screenText.contains("enter your new email") ||
       screenText.contains("repeat your new email")
   }
 
-  private fun isNonGameplayMenu(screenText: String): Boolean {
-    val blocked = listOf(
+  private fun isMenuOrNonGameplay(screenText: String, nodes: List<AccessibilityNodeInfo>): Boolean {
+    val menuWords = listOf(
       "play", "settings", "marketplace", "dressing room", "profile",
-      "resume game", "save & quit", "options", "video", "audio",
-      "اللعب", "الإعدادات", "السوق", "استئناف اللعبة", "حفظ وخروج"
+      "achievements", "resume game", "save & quit", "options", "video",
+      "audio", "controls", "keyboard & mouse", "controller",
+      "اللعب", "الإعدادات", "السوق", "غرفة الملابس", "الملف الشخصي",
+      "استئناف اللعبة", "حفظ وخروج"
     )
-    return blocked.any { screenText.contains(it) }
+    if (menuWords.any { screenText.contains(it) }) return true
+
+    // إذا كان هناك عدد كبير من النصوص فغالباً هي قائمة أو نافذة خيارات وليست واجهة اللعب العادية
+    val meaningfulTexts = nodes.mapNotNull {
+      it.text?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() }
+    }
+    return meaningfulTexts.size > 28
   }
 
-  private fun findAndOpenChat(root: AccessibilityNodeInfo) {
-    isRunningAction = true
-    val chatNode = findChatButtonNode(root)
+  private fun smartOpenChat(root: AccessibilityNodeInfo, nodes: List<AccessibilityNodeInfo>) {
+    busy = true
+
+    val chatNode = findBestChatNode(nodes)
     if (chatNode != null) {
-      if (!chatNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+      val clicked = chatNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+      if (!clicked) {
         val bounds = Rect()
         chatNode.getBoundsInScreen(bounds)
         if (!bounds.isEmpty) {
-          tapAt(bounds.exactCenterX(), bounds.exactCenterY())
+          tapPoint(bounds.exactCenterX(), bounds.exactCenterY())
         }
       }
     } else {
-      // موضع أيقونة الشات في أعلى وسط شاشة ماينكرافت بيدروك
+      // موضع زر الدردشة في أعلى وسط شاشة ماينكرافت بيدروك
       val w = resources.displayMetrics.widthPixels.toFloat()
       val h = resources.displayMetrics.heightPixels.toFloat()
-      tapAt(w * 0.50f, h * 0.065f)
+      tapPoint(w * 0.50f, h * 0.065f)
     }
 
+    // بعد فتح الدردشة، إذا ظهر حقل الإدخال نكتب الأمر ونرسله فوراً
     handler.postDelayed({
       val afterRoot = rootInActiveWindow
-      val edits = if (afterRoot != null) findEditableNodes(afterRoot) else emptyList()
-      if (edits.isNotEmpty()) {
-        typeCommandAndSend(edits.first())
-      } else {
-        isRunningAction = false
+      if (afterRoot != null) {
+        val afterNodes = collectAllNodes(afterRoot)
+        val edits = afterNodes.filter { it.isEditable }
+        if (edits.isNotEmpty() && (System.currentTimeMillis() - lastCommandSentTime >= 3500L)) {
+          lastCommandSentTime = System.currentTimeMillis()
+          smartSendCommand(afterRoot, afterNodes, edits.first())
+          return@postDelayed
+        }
       }
+      busy = false
     }, 650L)
   }
 
-  private fun findChatButtonNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-    fun dfs(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-      if (node == null) return null
-      val txt = node.text?.toString()?.lowercase() ?: ""
-      val desc = node.contentDescription?.toString()?.lowercase() ?: ""
-      val idName = node.viewIdResourceName?.lowercase() ?: ""
-      val looksLikeChat = txt == "chat" || desc.contains("chat") || idName.contains("chat") || txt.contains("شات")
-      if (looksLikeChat && (node.isClickable || node.parent?.isClickable == true)) {
-        return if (node.isClickable) node else node.parent
+  private fun findBestChatNode(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+    for (node in nodes) {
+      val txt = node.text?.toString()?.trim()?.lowercase() ?: ""
+      val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
+      val viewId = node.viewIdResourceName?.lowercase() ?: ""
+
+      val matchesChat = txt == "chat" ||
+        txt == "شات" ||
+        desc.contains("chat") ||
+        desc.contains("message") ||
+        viewId.contains("chat")
+
+      if (matchesChat) {
+        if (node.isClickable) return node
+        val parent = node.parent
+        if (parent != null && parent.isClickable) return parent
       }
-      for (i in 0 until node.childCount) {
-        val match = dfs(node.getChild(i))
-        if (match != null) return match
-      }
-      return null
     }
-    return dfs(root)
+    return null
   }
 
-  private fun typeCommandAndSend(chatInput: AccessibilityNodeInfo) {
-    setTextOrPaste(chatInput, "/changemail")
+  private fun smartSendCommand(
+    root: AccessibilityNodeInfo,
+    nodes: List<AccessibilityNodeInfo>,
+    inputNode: AccessibilityNodeInfo
+  ) {
+    busy = true
+    writeTextSmartly(inputNode, chatCommand)
 
     handler.postDelayed({
-      val root = rootInActiveWindow
-      val sendBtn = if (root != null) findSendNode(root) else null
-      if (sendBtn != null) {
-        sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+      val currentRoot = rootInActiveWindow ?: root
+      val currentNodes = collectAllNodes(currentRoot)
+      val sendNode = findBestSendNode(currentNodes)
+
+      if (sendNode != null) {
+        val clicked = sendNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!clicked) {
+          val bounds = Rect()
+          sendNode.getBoundsInScreen(bounds)
+          if (!bounds.isEmpty) {
+            tapPoint(bounds.exactCenterX(), bounds.exactCenterY())
+          }
+        }
       } else {
+        // زر الإرسال في أقصى يمين شريط الدردشة السفلي
         val w = resources.displayMetrics.widthPixels.toFloat()
         val h = resources.displayMetrics.heightPixels.toFloat()
-        tapAt(w * 0.94f, h * 0.90f)
+        tapPoint(w * 0.94f, h * 0.90f)
       }
 
       handler.postDelayed({
-        isRunningAction = false
-      }, 750L)
+        busy = false
+      }, 900L)
+    }, 500L)
+  }
+
+  private fun findBestSendNode(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+    for (node in nodes) {
+      val txt = node.text?.toString()?.trim()?.lowercase() ?: ""
+      val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
+      val viewId = node.viewIdResourceName?.lowercase() ?: ""
+
+      val matchesSend = txt == "send" ||
+        txt == "إرسال" ||
+        desc.contains("send") ||
+        desc.contains("submit") ||
+        viewId.contains("send")
+
+      if (matchesSend && node.isClickable) {
+        return node
+      }
+    }
+    return null
+  }
+
+  private fun smartFillEmailDialog(root: AccessibilityNodeInfo, nodes: List<AccessibilityNodeInfo>) {
+    val editBoxes = nodes.filter { it.isEditable }
+    if (editBoxes.size < 2) return
+
+    busy = true
+    writeTextSmartly(editBoxes[0], targetEmail)
+
+    handler.postDelayed({
+      val updatedRoot = rootInActiveWindow ?: root
+      val updatedEdits = collectAllNodes(updatedRoot).filter { it.isEditable }
+      val secondBox = updatedEdits.getOrNull(1) ?: editBoxes[1]
+      writeTextSmartly(secondBox, targetEmail)
+
+      emailAlreadyFilled = true
+      busy = false
+      // يتوقف هنا تماماً لتضغطي موافق / Submit بنفسك
     }, 450L)
   }
 
-  private fun fillEmailFieldsOnly(root: AccessibilityNodeInfo) {
-    val editNodes = findEditableNodes(root)
-    if (editNodes.size < 2) return
-
-    isRunningAction = true
-    setTextOrPaste(editNodes[0], targetEmail)
-
-    handler.postDelayed({
-      setTextOrPaste(editNodes[1], targetEmail)
-      isDialogFilled = true
-      isRunningAction = false
-    }, 400L)
-  }
-
-  private fun findSendNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-    fun dfs(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-      if (node == null) return null
-      val txt = node.text?.toString()?.lowercase() ?: ""
-      val desc = node.contentDescription?.toString()?.lowercase() ?: ""
-      val idName = node.viewIdResourceName?.lowercase() ?: ""
-      if (node.isClickable && (txt == "send" || desc.contains("send") || idName.contains("send") || txt.contains("إرسال"))) {
-        return node
-      }
-      for (i in 0 until node.childCount) {
-        val match = dfs(node.getChild(i))
-        if (match != null) return match
-      }
-      return null
-    }
-    return dfs(root)
-  }
-
-  private fun setTextOrPaste(node: AccessibilityNodeInfo, value: String) {
+  private fun writeTextSmartly(node: AccessibilityNodeInfo, value: String) {
     try {
       node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
       val args = Bundle().apply {
         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
       }
-      val success = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-      if (!success) {
+      val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+      if (!ok) {
         copyToClipboard(value)
         node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
       }
@@ -216,12 +259,12 @@ class MinecraftAutoService : AccessibilityService() {
   private fun copyToClipboard(text: String) {
     try {
       val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-      clipboard?.setPrimaryClip(ClipData.newPlainText("mc_email_cmd", text))
+      clipboard?.setPrimaryClip(ClipData.newPlainText("mc_smart_cmd", text))
     } catch (_: Exception) {
     }
   }
 
-  private fun tapAt(x: Float, y: Float) {
+  private fun tapPoint(x: Float, y: Float) {
     try {
       val path = Path().apply { moveTo(x, y) }
       val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
@@ -231,27 +274,26 @@ class MinecraftAutoService : AccessibilityService() {
     }
   }
 
-  private fun findEditableNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-    val nodes = mutableListOf<AccessibilityNodeInfo>()
-    fun dfs(node: AccessibilityNodeInfo?) {
+  private fun collectAllNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+    val list = mutableListOf<AccessibilityNodeInfo>()
+    fun walk(node: AccessibilityNodeInfo?) {
       if (node == null) return
-      if (node.isEditable) nodes.add(node)
-      for (i in 0 until node.childCount) dfs(node.getChild(i))
+      list.add(node)
+      for (i in 0 until node.childCount) {
+        walk(node.getChild(i))
+      }
     }
-    dfs(root)
-    return nodes
+    walk(root)
+    return list
   }
 
-  private fun collectAllTexts(root: AccessibilityNodeInfo): List<String> {
-    val result = mutableListOf<String>()
-    fun dfs(node: AccessibilityNodeInfo?) {
-      if (node == null) return
-      node.text?.toString()?.let { if (it.isNotBlank()) result.add(it) }
-      node.contentDescription?.toString()?.let { if (it.isNotBlank()) result.add(it) }
-      for (i in 0 until node.childCount) dfs(node.getChild(i))
+  private fun extractScreenSummary(nodes: List<AccessibilityNodeInfo>): String {
+    val sb = StringBuilder()
+    for (n in nodes) {
+      n.text?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
+      n.contentDescription?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
     }
-    dfs(root)
-    return result
+    return sb.toString().lowercase()
   }
 
   override fun onInterrupt() {}
