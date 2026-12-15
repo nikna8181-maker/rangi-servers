@@ -144,7 +144,8 @@ class MainActivity : AppCompatActivity() {
       setTextColor(Color.WHITE)
       textSize = 15f
       gravity = Gravity.CENTER
-      singleLine = true
+      isSingleLine = true
+      maxLines = 1
       inputType = InputType.TYPE_CLASS_TEXT
       setText(getSavedPlayerName())
       val lp = LinearLayout.LayoutParams(
