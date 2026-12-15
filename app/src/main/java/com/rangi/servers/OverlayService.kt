@@ -19,9 +19,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.io.BufferedReader
 import java.io.File
-import java.io.FileReader
 
 class OverlayService : Service() {
 
@@ -208,17 +206,13 @@ class OverlayService : Service() {
     for (file in candidateFiles) {
       try {
         if (file.exists() && file.canRead()) {
-          val reader = BufferedReader(FileReader(file))
-          reader.use { br ->
-            var line: String? = br.readLine()
-            while (line != null) {
-              if (line.startsWith("mp_username:")) {
-                val foundName = line.substringAfter("mp_username:").trim()
-                if (foundName.isNotEmpty()) {
-                  return foundName
-                }
+          val lines = file.readLines()
+          for (line in lines) {
+            if (line.startsWith("mp_username:")) {
+              val foundName = line.substringAfter("mp_username:").trim()
+              if (foundName.isNotEmpty()) {
+                return foundName
               }
-              line = br.readLine()
             }
           }
         }
