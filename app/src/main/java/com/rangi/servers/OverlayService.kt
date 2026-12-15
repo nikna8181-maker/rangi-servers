@@ -9,13 +9,11 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.provider.DocumentsContract
 import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -214,7 +212,7 @@ class OverlayService : Service() {
   }
 
   private fun refreshFormattedText() {
-    detectedPlayerName = readPlayerNameFromUriOrFiles()
+    detectedPlayerName = readPlayerNameFromFiles()
     val raw = Config.buildMainOverlayText(detectedPlayerName, currentInputText)
     contentTextView?.text = formatText(raw)
   }
@@ -389,61 +387,41 @@ class OverlayService : Service() {
     return out
   }
 
-  private fun readPlayerNameFromUriOrFiles(): String {
-    val prefs = getSharedPreferences("mc_prefs", Context.MODE_PRIVATE)
-    val savedUriStr = prefs.getString("options_tree_uri", null)
-    if (!savedUriStr.isNullOrEmpty()) {
-      try {
-        val treeUri = Uri.parse(savedUriStr)
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
-        contentResolver.query(
-          childrenUri,
-          arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME
-          ),
-          null,
-          null,
-          null
-        )?.use { cursor ->
-          while (cursor.moveToNext()) {
-            val docId = cursor.getString(0)
-            val name = cursor.getString(1) ?: ""
-            if (name.equals("options.txt", ignoreCase = true)) {
-              val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-              val player = extractNameFromInputStream(contentResolver.openInputStream(fileUri))
-              if (player.isNotEmpty()) return player
-            }
-          }
-        }
-      } catch (_: Exception) {
-      }
-    }
-
-    return readPlayerNameFromFiles()
-  }
-
   private fun readPlayerNameFromFiles(): String {
     val base = Environment.getExternalStorageDirectory()
-    val directCandidates = listOf(
+    val candidateFiles = mutableListOf(
       File(base, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"),
       File("/storage/emulated/0/Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"),
       File(base, "games/com.mojang/minecraftpe/options.txt"),
-      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt")
+      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt"),
+      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/options.txt"),
+      File(base, "games/com.mojang/options.txt")
     )
 
-    for (file in directCandidates) {
+    getExternalFilesDirs(null).forEach { dir ->
+      if (dir != null) {
+        candidateFiles.add(File(dir, "games/com.mojang/minecraftpe/options.txt"))
+        val androidRoot = dir.parentFile?.parentFile?.parentFile
+        if (androidRoot != null) {
+          candidateFiles.add(File(androidRoot, "media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt"))
+          candidateFiles.add(File(androidRoot, "data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"))
+        }
+      }
+    }
+
+    for (file in candidateFiles) {
       val name = extractNameFromOptionsFile(file)
       if (name.isNotEmpty()) return name
     }
 
     val searchRoots = listOf(
       File(base, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe"),
-      File(base, "games/com.mojang")
+      File(base, "Android/data/com.mojang.minecraftpe/files"),
+      File(base, "games/com.mojang"),
+      File(base, "Android/media/com.mojang.minecraftpe")
     )
     for (root in searchRoots) {
-      val found = findOptionsFileRecursive(root, depth = 0, maxDepth = 3)
+      val found = findOptionsFileRecursive(root, depth = 0, maxDepth = 4)
       if (found != null) {
         val name = extractNameFromOptionsFile(found)
         if (name.isNotEmpty()) return name
@@ -477,22 +455,13 @@ class OverlayService : Service() {
 
   private fun extractNameFromOptionsFile(file: File): String {
     return try {
-      if (!file.exists() || !file.canRead()) ""
-      else file.inputStream().use { extractNameFromInputStream(it) }
-    } catch (_: Exception) {
-      ""
-    }
-  }
-
-  private fun extractNameFromInputStream(inputStream: java.io.InputStream?): String {
-    if (inputStream == null) return ""
-    return try {
-      inputStream.bufferedReader().useLines { lines ->
+      if (!file.exists()) return ""
+      file.bufferedReader().useLines { lines ->
         for (line in lines) {
           val trimmed = line.trim()
           if (trimmed.startsWith("mp_username:", ignoreCase = true)) {
             val value = trimmed.substringAfter(":").trim()
-            if (value.isNotEmpty()) return@useLines value
+            if (value.isNotEmpty()) return value
           }
         }
         ""
