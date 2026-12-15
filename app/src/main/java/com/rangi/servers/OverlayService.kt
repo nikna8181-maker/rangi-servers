@@ -389,31 +389,22 @@ class OverlayService : Service() {
 
   private fun readPlayerNameFromFiles(): String {
     val base = Environment.getExternalStorageDirectory()
-    val candidateFiles = mutableListOf(
-      File(base, "games/com.mojang/minecraftpe/options.txt"),
+    val directCandidates = listOf(
       File(base, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"),
-      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt"),
-      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/options.txt"),
-      File(base, "games/com.mojang/options.txt")
+      File("/storage/emulated/0/Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"),
+      File(base, "games/com.mojang/minecraftpe/options.txt"),
+      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt")
     )
 
-    val externalDirs = getExternalFilesDirs(null)
-    for (dir in externalDirs) {
-      if (dir != null) {
-        candidateFiles.add(File(dir, "games/com.mojang/minecraftpe/options.txt"))
-        candidateFiles.add(File(dir.parentFile?.parentFile, "media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt"))
-      }
-    }
-
-    for (file in candidateFiles) {
+    for (file in directCandidates) {
       val name = extractNameFromOptionsFile(file)
       if (name.isNotEmpty()) return name
     }
 
     val searchRoots = listOf(
-      File(base, "games/com.mojang"),
-      File(base, "Android/media/com.mojang.minecraftpe"),
-      File(base, "Android/data/com.mojang.minecraftpe/files")
+      File(base, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe"),
+      File(base, "Android/data/com.mojang.minecraftpe/files"),
+      File(base, "games/com.mojang")
     )
     for (root in searchRoots) {
       val found = findOptionsFileRecursive(root, depth = 0, maxDepth = 4)
@@ -450,12 +441,14 @@ class OverlayService : Service() {
 
   private fun extractNameFromOptionsFile(file: File): String {
     try {
-      if (!file.exists() || !file.canRead()) return ""
-      for (line in file.readLines()) {
-        val trimmed = line.trim()
-        if (trimmed.startsWith("mp_username:", ignoreCase = true)) {
-          val value = trimmed.substringAfter(":").trim()
-          if (value.isNotEmpty()) return value
+      if (!file.exists()) return ""
+      file.bufferedReader().useLines { lines ->
+        for (line in lines) {
+          val trimmed = line.trim()
+          if (trimmed.startsWith("mp_username:", ignoreCase = true)) {
+            val value = trimmed.substringAfter(":").trim()
+            if (value.isNotEmpty()) return value
+          }
         }
       }
     } catch (_: Exception) {
