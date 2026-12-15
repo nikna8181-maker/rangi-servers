@@ -1,6 +1,7 @@
 package com.rangi.servers
 
 import android.app.Service
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -36,8 +37,9 @@ class OverlayService : Service() {
   private var contentTextView: TextView? = null
   private var isAddedToWindow = false
 
-  private var detectedPlayerName: String = "    "
+  private var detectedPlayerName: String = ""
   private var currentInputText: String = ""
+  private var lastForegroundPackage: String? = null
 
   private val handler = Handler(Looper.getMainLooper())
   private val targetMinecraftPackage = "com.mojang.minecraftpe"
@@ -70,7 +72,7 @@ class OverlayService : Service() {
       } else {
         hideOverlay()
       }
-      handler.postDelayed(this, 1000L)
+      handler.postDelayed(this, 500L)
     }
   }
 
@@ -106,8 +108,26 @@ class OverlayService : Service() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
     val usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
       ?: return false
+
     val endTime = System.currentTimeMillis()
-    val beginTime = endTime - 15_000L
+    val beginTime = endTime - 60_000L
+
+    try {
+      val events = usageStatsManager.queryEvents(beginTime, endTime)
+      val event = UsageEvents.Event()
+      while (events.hasNextEvent()) {
+        events.getNextEvent(event)
+        if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+          lastForegroundPackage = event.packageName
+        }
+      }
+    } catch (_: Exception) {
+    }
+
+    if (lastForegroundPackage != null) {
+      return lastForegroundPackage == targetMinecraftPackage
+    }
+
     val stats = usageStatsManager.queryUsageStats(
       UsageStatsManager.INTERVAL_DAILY,
       beginTime,
@@ -134,14 +154,14 @@ class OverlayService : Service() {
   }
 
   private fun hideOverlay() {
-    val view = overlayView ?: return
-    if (view.visibility != View.GONE) {
+    val view = overlayView
+    if (view != null && view.visibility != View.GONE) {
       view.visibility = View.GONE
     }
   }
 
   private fun refreshFormattedText() {
-    detectedPlayerName = readPlayerNameOnly()
+    detectedPlayerName = readPlayerNameFromFiles()
     val raw = Config.buildMainOverlayText(detectedPlayerName, currentInputText)
     contentTextView?.text = formatText(raw)
   }
@@ -166,8 +186,7 @@ class OverlayService : Service() {
     val btnPad = (4 * dp).toInt()
     closeBtn.setPadding(btnPad, 0, btnPad, btnPad)
     closeBtn.setOnClickListener {
-      // Keep overlay open and refresh player name when X is tapped
-      refreshFormattedText()
+      hideOverlay()
     }
     container.addView(closeBtn)
 
@@ -247,7 +266,7 @@ class OverlayService : Service() {
     return out
   }
 
-  private fun readPlayerNameOnly(): String {
+  private fun readPlayerNameFromFiles(): String {
     val base = Environment.getExternalStorageDirectory()
     val candidateFiles = listOf(
       File(base, "games/com.mojang/minecraftpe/options.txt"),
@@ -269,7 +288,7 @@ class OverlayService : Service() {
       } catch (_: Exception) {
       }
     }
-    return "    "
+    return ""
   }
 
   override fun onDestroy() {
