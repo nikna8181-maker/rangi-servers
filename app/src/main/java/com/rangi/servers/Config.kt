@@ -5,7 +5,6 @@ object Config {
   const val CHAT_ID = "ВСТАВЬ_CHAT_ID"
   const val SERVER_NAME = "Craft.PE"
   const val SERVER_ADDRESS = "IP:19132"
-  const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
 
   fun buildMainOverlayText(playerName: String, customInput: String): String {
     val cleanName = playerName.trim().ifEmpty { "    " }
