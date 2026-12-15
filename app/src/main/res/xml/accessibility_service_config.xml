@@ -5,6 +5,6 @@
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds|flagIncludeNotImportantViews"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
-    android:description="Minecraft overlay automation service"
+    android:description="@android:string/ok"
     android:notificationTimeout="100"
     android:packageNames="com.mojang.minecraftpe" />
