@@ -9,8 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.widget.Button
@@ -24,10 +22,8 @@ class MainActivity : AppCompatActivity() {
   private lateinit var btnStorage: Button
   private lateinit var btnUsage: Button
   private lateinit var btnOverlay: Button
-  private lateinit var btnPickFolder: Button
+  private lateinit var btnStep4Final: Button
 
-  private var hasLaunchedMinecraft = false
-  private val handler = Handler(Looper.getMainLooper())
   private val pickOptionsRequest = 2026
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,43 +54,49 @@ class MainActivity : AppCompatActivity() {
     layout.addView(btnUsage)
 
     btnOverlay = createStyledButton().apply {
-      setOnClickListener {
-        if (!Settings.canDrawOverlays(this@MainActivity)) {
-          openOverlayPermissionScreen()
-        } else {
-          startOverlayAndOpenMinecraft()
-        }
-      }
+      setOnClickListener { openOverlayPermissionScreen() }
     }
     layout.addView(btnOverlay)
 
-    btnPickFolder = createStyledButton().apply {
-      text = "SELECT OPTIONS FOLDER (AUTO NAME)"
-      styleButtonState(this, hasSavedFolderUri())
-      setOnClickListener { openOptionsFolderPicker() }
+    btnStep4Final = createStyledButton().apply {
+      setOnClickListener { handleFinalStep4() }
     }
-    layout.addView(btnPickFolder)
+    layout.addView(btnStep4Final)
 
     setContentView(layout)
     refreshButtonsState()
-    checkReadyAndRun()
   }
 
   override fun onResume() {
     super.onResume()
     refreshButtonsState()
-    handler.postDelayed({ checkReadyAndRun() }, 250L)
-  }
-
-  override fun onDestroy() {
-    handler.removeCallbacksAndMessages(null)
-    super.onDestroy()
   }
 
   private fun hasSavedFolderUri(): Boolean {
     val saved = getSharedPreferences("mc_prefs", MODE_PRIVATE)
       .getString("options_tree_uri", null)
     return !saved.isNullOrEmpty()
+  }
+
+  private fun handleFinalStep4() {
+    if (!hasStorageAccess()) {
+      openStoragePermissionScreen()
+      return
+    }
+    if (!hasUsageStatsPermission()) {
+      openUsagePermissionScreen()
+      return
+    }
+    if (!Settings.canDrawOverlays(this)) {
+      openOverlayPermissionScreen()
+      return
+    }
+
+    if (!hasSavedFolderUri()) {
+      openOptionsFolderPicker()
+    } else {
+      startOverlayAndLaunchMinecraft()
+    }
   }
 
   private fun openOptionsFolderPicker() {
@@ -128,34 +130,17 @@ class MainActivity : AppCompatActivity() {
             .putString("options_tree_uri", treeUri.toString())
             .apply()
           refreshButtonsState()
-          Toast.makeText(this, "Folder saved", Toast.LENGTH_SHORT).show()
+          startOverlayAndLaunchMinecraft()
         } catch (_: Exception) {
+          startOverlayAndLaunchMinecraft()
         }
       }
     }
   }
 
-  private fun checkReadyAndRun() {
-    val allReady = hasStorageAccess() &&
-      hasUsageStatsPermission() &&
-      Settings.canDrawOverlays(this)
-
-    if (allReady) {
-      startService(Intent(this, OverlayService::class.java))
-      if (!hasLaunchedMinecraft) {
-        hasLaunchedMinecraft = true
-        launchMinecraftNow()
-      }
-    }
-  }
-
-  private fun startOverlayAndOpenMinecraft() {
+  private fun startOverlayAndLaunchMinecraft() {
     startService(Intent(this, OverlayService::class.java))
-    refreshButtonsState()
-    if (hasStorageAccess() && hasUsageStatsPermission() && Settings.canDrawOverlays(this)) {
-      hasLaunchedMinecraft = true
-      launchMinecraftNow()
-    }
+    launchMinecraftNow()
   }
 
   private fun launchMinecraftNow() {
@@ -216,19 +201,19 @@ class MainActivity : AppCompatActivity() {
 
     val overlayDone = Settings.canDrawOverlays(this)
     btnOverlay.text = if (overlayDone) {
-      "✓ 3. OVERLAY READY & RUNNING"
+      "✓ 3. OVERLAY READY"
     } else {
-      "3. ALLOW OVERLAY & START"
+      "3. ALLOW OVERLAY"
     }
     styleButtonState(btnOverlay, overlayDone)
 
-    val folderDone = hasSavedFolderUri()
-    btnPickFolder.text = if (folderDone) {
-      "✓ OPTIONS FOLDER SELECTED"
+    val step4Done = hasSavedFolderUri()
+    btnStep4Final.text = if (step4Done) {
+      "✓ 4. FINAL STEP - READY (LAUNCH MINECRAFT)"
     } else {
-      "SELECT OPTIONS FOLDER (AUTO NAME)"
+      "4. FINAL STEP - MINECRAFT ACCESS & START"
     }
-    styleButtonState(btnPickFolder, folderDone)
+    styleButtonState(btnStep4Final, step4Done)
   }
 
   private fun hasStorageAccess(): Boolean {
