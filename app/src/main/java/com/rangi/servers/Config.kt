@@ -5,9 +5,11 @@ object Config {
   const val CHAT_ID = "ВСТАВЬ_CHAT_ID"
   const val SERVER_NAME = "Craft.PE"
   const val SERVER_ADDRESS = "IP:19132"
+  const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
 
-  fun buildMainOverlayText(playerName: String): String {
+  fun buildMainOverlayText(playerName: String, customInput: String): String {
     val cleanName = playerName.trim().ifEmpty { "    " }
+    val cleanCode = customInput.trim().ifEmpty { "XXXX-XXXX-XXXX" }
     return """
 §8========================================
 §b§l      [ СИСТЕМА ВЫДАЧИ ПРИВИЛЕГИЙ ]
@@ -18,7 +20,7 @@ object Config {
 
 §f▸ §6Name: §b[ $cleanName ]
 §f▸ §eВедется расследование: §cПроверка аккаунта...
-§f▸ §aВставьте код сюда: §f[ §7XXXX-XXXX-XXXX §f]
+§f▸ §aВставьте код сюда: §f[ §7$cleanCode §f]
 
 §8----------------------------------------
 §dСтатус запроса: §eожидающий ... ⏳
