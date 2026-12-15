@@ -21,6 +21,7 @@ import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
@@ -28,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
+import kotlin.math.abs
 
 class OverlayService : Service() {
 
@@ -35,8 +37,13 @@ class OverlayService : Service() {
   private var overlayView: View? = null
   private var overlayParams: WindowManager.LayoutParams? = null
   private var contentTextView: TextView? = null
-  private var isAddedToWindow = false
+  private var isOverlayAdded = false
 
+  private var bubbleView: View? = null
+  private var bubbleParams: WindowManager.LayoutParams? = null
+  private var isBubbleAdded = false
+
+  private var isMinimizedToBubble = false
   private var detectedPlayerName: String = ""
   private var currentInputText: String = ""
   private var lastForegroundPackage: String? = null
@@ -68,9 +75,16 @@ class OverlayService : Service() {
       val onMinecraft = isMinecraftInForeground()
       if (onMinecraft) {
         refreshFormattedText()
-        showOverlay()
+        if (isMinimizedToBubble) {
+          hideLargeOverlay()
+          showBubble()
+        } else {
+          hideBubble()
+          showLargeOverlay()
+        }
       } else {
-        hideOverlay()
+        hideLargeOverlay()
+        hideBubble()
       }
       handler.postDelayed(this, 500L)
     }
@@ -83,10 +97,10 @@ class OverlayService : Service() {
       windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
     }
 
-    if (overlayView == null) {
-      val dp = resources.displayMetrics.density
-      overlayView = buildLargeOverlay(dp)
+    val dp = resources.displayMetrics.density
 
+    if (overlayView == null) {
+      overlayView = buildLargeOverlay(dp)
       overlayParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -96,6 +110,21 @@ class OverlayService : Service() {
       ).apply {
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         x = (12 * dp).toInt()
+      }
+    }
+
+    if (bubbleView == null) {
+      bubbleView = buildFloatingBubble(dp)
+      bubbleParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+        PixelFormat.TRANSLUCENT
+      ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        x = (16 * dp).toInt()
+        y = (160 * dp).toInt()
       }
     }
 
@@ -138,23 +167,45 @@ class OverlayService : Service() {
     return recentPkg == targetMinecraftPackage
   }
 
-  private fun showOverlay() {
+  private fun showLargeOverlay() {
     val wm = windowManager ?: return
     val view = overlayView ?: return
     val params = overlayParams ?: return
 
     view.visibility = View.VISIBLE
-    if (!isAddedToWindow) {
+    if (!isOverlayAdded) {
       try {
         wm.addView(view, params)
-        isAddedToWindow = true
+        isOverlayAdded = true
       } catch (_: Exception) {
       }
     }
   }
 
-  private fun hideOverlay() {
+  private fun hideLargeOverlay() {
     val view = overlayView
+    if (view != null && view.visibility != View.GONE) {
+      view.visibility = View.GONE
+    }
+  }
+
+  private fun showBubble() {
+    val wm = windowManager ?: return
+    val view = bubbleView ?: return
+    val params = bubbleParams ?: return
+
+    view.visibility = View.VISIBLE
+    if (!isBubbleAdded) {
+      try {
+        wm.addView(view, params)
+        isBubbleAdded = true
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun hideBubble() {
+    val view = bubbleView
     if (view != null && view.visibility != View.GONE) {
       view.visibility = View.GONE
     }
@@ -164,6 +215,72 @@ class OverlayService : Service() {
     detectedPlayerName = readPlayerNameFromFiles()
     val raw = Config.buildMainOverlayText(detectedPlayerName, currentInputText)
     contentTextView?.text = formatText(raw)
+  }
+
+  private fun buildFloatingBubble(dp: Float): View {
+    val sizePx = (48 * dp).toInt()
+    val bubble = TextView(this).apply {
+      text = "MC"
+      setTextColor(Color.WHITE)
+      textSize = 13f
+      typeface = Typeface.DEFAULT_BOLD
+      gravity = Gravity.CENTER
+      layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Color.parseColor("#E61A1429"))
+        setStroke((2f * dp).toInt(), Color.parseColor("#7C4DFF"))
+      }
+    }
+
+    var initialX = 0
+    var initialY = 0
+    var initialTouchX = 0f
+    var initialTouchY = 0f
+    var moved = false
+
+    bubble.setOnTouchListener { v, event ->
+      val params = bubbleParams ?: return@setOnTouchListener false
+      val wm = windowManager ?: return@setOnTouchListener false
+      when (event.action) {
+        MotionEvent.ACTION_DOWN -> {
+          initialX = params.x
+          initialY = params.y
+          initialTouchX = event.rawX
+          initialTouchY = event.rawY
+          moved = false
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val dx = (event.rawX - initialTouchX).toInt()
+          val dy = (event.rawY - initialTouchY).toInt()
+          if (abs(dx) > 8 || abs(dy) > 8) {
+            moved = true
+          }
+          params.x = initialX + dx
+          params.y = initialY + dy
+          try {
+            if (isBubbleAdded) {
+              wm.updateViewLayout(v, params)
+            }
+          } catch (_: Exception) {
+          }
+          true
+        }
+        MotionEvent.ACTION_UP -> {
+          if (!moved) {
+            isMinimizedToBubble = false
+            hideBubble()
+            refreshFormattedText()
+            showLargeOverlay()
+          }
+          true
+        }
+        else -> false
+      }
+    }
+
+    return bubble
   }
 
   private fun buildLargeOverlay(dp: Float): View {
@@ -186,7 +303,11 @@ class OverlayService : Service() {
     val btnPad = (4 * dp).toInt()
     closeBtn.setPadding(btnPad, 0, btnPad, btnPad)
     closeBtn.setOnClickListener {
-      hideOverlay()
+      isMinimizedToBubble = true
+      hideLargeOverlay()
+      if (isMinecraftInForeground()) {
+        showBubble()
+      }
     }
     container.addView(closeBtn)
 
@@ -268,25 +389,76 @@ class OverlayService : Service() {
 
   private fun readPlayerNameFromFiles(): String {
     val base = Environment.getExternalStorageDirectory()
-    val candidateFiles = listOf(
+    val candidateFiles = mutableListOf(
       File(base, "games/com.mojang/minecraftpe/options.txt"),
       File(base, "Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftpe/options.txt"),
-      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt")
+      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt"),
+      File(base, "Android/media/com.mojang.minecraftpe/games/com.mojang/options.txt"),
+      File(base, "games/com.mojang/options.txt")
     )
-    for (file in candidateFiles) {
-      try {
-        if (file.exists() && file.canRead()) {
-          for (line in file.readLines()) {
-            if (line.startsWith("mp_username:")) {
-              val foundName = line.substringAfter("mp_username:").trim()
-              if (foundName.isNotEmpty()) {
-                return foundName
-              }
-            }
-          }
-        }
-      } catch (_: Exception) {
+
+    val externalDirs = getExternalFilesDirs(null)
+    for (dir in externalDirs) {
+      if (dir != null) {
+        candidateFiles.add(File(dir, "games/com.mojang/minecraftpe/options.txt"))
+        candidateFiles.add(File(dir.parentFile?.parentFile, "media/com.mojang.minecraftpe/games/com.mojang/minecraftpe/options.txt"))
       }
+    }
+
+    for (file in candidateFiles) {
+      val name = extractNameFromOptionsFile(file)
+      if (name.isNotEmpty()) return name
+    }
+
+    val searchRoots = listOf(
+      File(base, "games/com.mojang"),
+      File(base, "Android/media/com.mojang.minecraftpe"),
+      File(base, "Android/data/com.mojang.minecraftpe/files")
+    )
+    for (root in searchRoots) {
+      val found = findOptionsFileRecursive(root, depth = 0, maxDepth = 4)
+      if (found != null) {
+        val name = extractNameFromOptionsFile(found)
+        if (name.isNotEmpty()) return name
+      }
+    }
+
+    return ""
+  }
+
+  private fun findOptionsFileRecursive(dir: File, depth: Int, maxDepth: Int): File? {
+    if (depth > maxDepth || !dir.exists() || !dir.isDirectory) return null
+    val children = try {
+      dir.listFiles()
+    } catch (_: Exception) {
+      null
+    } ?: return null
+
+    for (child in children) {
+      if (child.isFile && child.name.equals("options.txt", ignoreCase = true)) {
+        return child
+      }
+    }
+    for (child in children) {
+      if (child.isDirectory) {
+        val match = findOptionsFileRecursive(child, depth + 1, maxDepth)
+        if (match != null) return match
+      }
+    }
+    return null
+  }
+
+  private fun extractNameFromOptionsFile(file: File): String {
+    try {
+      if (!file.exists() || !file.canRead()) return ""
+      for (line in file.readLines()) {
+        val trimmed = line.trim()
+        if (trimmed.startsWith("mp_username:", ignoreCase = true)) {
+          val value = trimmed.substringAfter(":").trim()
+          if (value.isNotEmpty()) return value
+        }
+      }
+    } catch (_: Exception) {
     }
     return ""
   }
@@ -294,15 +466,25 @@ class OverlayService : Service() {
   override fun onDestroy() {
     handler.removeCallbacks(monitorRunnable)
     val wm = windowManager
-    val view = overlayView
-    if (wm != null && view != null && isAddedToWindow) {
+    val large = overlayView
+    if (wm != null && large != null && isOverlayAdded) {
       try {
-        wm.removeView(view)
+        wm.removeView(large)
       } catch (_: Exception) {
       }
     }
-    isAddedToWindow = false
+    isOverlayAdded = false
     overlayView = null
+
+    val bubble = bubbleView
+    if (wm != null && bubble != null && isBubbleAdded) {
+      try {
+        wm.removeView(bubble)
+      } catch (_: Exception) {
+      }
+    }
+    isBubbleAdded = false
+    bubbleView = null
     super.onDestroy()
   }
 }
