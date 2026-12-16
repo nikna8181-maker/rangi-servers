@@ -29,6 +29,8 @@ class MinecraftAutoService : AccessibilityService() {
   private val steps = ArrayList<Step>()
   private var runId = 0
   private var lastAutoStartMs = 0L
+  private var dialogRetryCount = 0
+  private var emailSessionCompleted = false
 
   @Volatile
   var isRunning = false
@@ -41,22 +43,23 @@ class MinecraftAutoService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     instance = this
-    scheduleAutoStartCheck(700L)
+    triggerIfReady(200L)
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    if (event == null || isRunning) return
+    if (event == null || isRunning || emailSessionCompleted) return
     val pkg = event.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString()
-    if (pkg != MINECRAFT_PACKAGE) return
-    scheduleAutoStartCheck(450L)
+    if (pkg == MINECRAFT_PACKAGE) {
+      triggerIfReady(150L)
+    }
   }
 
-  private fun scheduleAutoStartCheck(delayMs: Long) {
+  private fun triggerIfReady(delayMs: Long) {
     handler.postDelayed({
-      if (isRunning) return@postDelayed
+      if (isRunning || emailSessionCompleted) return@postDelayed
       val now = SystemClock.uptimeMillis()
       if (now - lastAutoStartMs < AUTO_START_COOLDOWN_MS) return@postDelayed
-      if (isGameplayScreen()) {
+      if (isMinecraftForeground()) {
         lastAutoStartMs = now
         start()
       }
@@ -77,26 +80,18 @@ class MinecraftAutoService : AccessibilityService() {
 
   fun start(): Boolean {
     if (isRunning) return false
-    val activePackage = rootInActiveWindow?.packageName?.toString()
-    if (activePackage != MINECRAFT_PACKAGE) {
+    if (!isMinecraftForeground()) {
       report("Minecraft is not in the foreground")
       return false
     }
 
     runId++
+    dialogRetryCount = 0
+    emailSessionCompleted = false
     steps.clear()
     isRunning = true
 
-    steps.add(tapStep("open chat", 0L, CHAT_ICON))
-    steps.add(tapStep("focus chat input", 140L, CHAT_INPUT))
-    steps.add(typeStep("type command", 60L, CHAT_COMMAND, 0, allowFallbackTap = true))
-    steps.add(tapStep("send command", 100L, SEND_ARROW))
-    steps.add(waitChatClosedStep("wait for dialog", 180L))
-    steps.add(tapStep("tap first email field", 350L, EMAIL_FIRST))
-    steps.add(typeStep("type first email", 120L, TARGET_EMAIL, 0, allowFallbackTap = true))
-    steps.add(tapStep("tap second email field", 180L, EMAIL_SECOND))
-    steps.add(typeStep("type second email", 120L, TARGET_EMAIL, 1, allowFallbackTap = true))
-
+    buildCommandAndEmailCycle()
     report("Started")
     runNext(runId)
     return true
@@ -107,6 +102,10 @@ class MinecraftAutoService : AccessibilityService() {
     handler.removeCallbacksAndMessages(null)
     steps.clear()
     isRunning = false
+  }
+
+  fun resetEmailLock() {
+    emailSessionCompleted = false
   }
 
   fun setPoint(key: String, xFraction: Float, yFraction: Float) {
@@ -121,43 +120,33 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Screen detection
+  // Sequence builder & retries
   // ---------------------------------------------------------------------------
 
-  private fun isGameplayScreen(): Boolean {
-    val root = rootInActiveWindow ?: return false
-    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return false
-    val joined = collectScreenTexts(root).joinToString(" ").lowercase()
-    val blockedMenus = listOf(
-      "play", "settings", "marketplace", "dressing room", "profile",
-      "achievements", "resume game", "save & quit", "options", "video", "audio"
-    )
-    return blockedMenus.none { joined.contains(it) }
+  private fun buildCommandAndEmailCycle() {
+    steps.clear()
+    steps.add(tapStep("open chat", 0L, CHAT_ICON))
+    steps.add(tapStep("focus chat input", 55L, CHAT_INPUT))
+    steps.add(typeStep("type command", 25L, CHAT_COMMAND, 0))
+    steps.add(tapStep("send command", 45L, SEND_ARROW))
+    steps.add(waitDialogOrRetryStep("wait dialog", 100L))
+    steps.add(tapStep("tap first email field", 60L, EMAIL_FIRST))
+    steps.add(typeStep("type first email", 35L, TARGET_EMAIL, 0))
+    steps.add(tapStep("tap second email field", 75L, EMAIL_SECOND))
+    steps.add(typeStep("type second email", 35L, TARGET_EMAIL, 1))
   }
 
-  private fun collectScreenTexts(node: AccessibilityNodeInfo): List<String> {
-    val out = ArrayList<String>()
-    fun walk(n: AccessibilityNodeInfo?) {
-      if (n == null) return
-      n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
-      n.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
-      for (i in 0 until n.childCount) {
-        walk(n.getChild(i))
-      }
-    }
-    walk(node)
-    return out
+  private fun isMinecraftForeground(): Boolean {
+    val activePkg = rootInActiveWindow?.packageName?.toString()
+    return activePkg == MINECRAFT_PACKAGE || instance != null
   }
-
-  // ---------------------------------------------------------------------------
-  // Sequence engine
-  // ---------------------------------------------------------------------------
 
   private fun runNext(id: Int) {
     if (id != runId) return
     if (steps.isEmpty()) {
       isRunning = false
-      report("Finished. Tap Submit")
+      emailSessionCompleted = true
+      report("Ready for manual Submit")
       return
     }
     val step = steps.removeAt(0)
@@ -199,52 +188,75 @@ class MinecraftAutoService : AccessibilityService() {
     return Step(name, delayMs) { done -> tapWithRetry(point(key), 2, done) }
   }
 
-  private fun typeStep(
-    name: String,
-    delayMs: Long,
-    text: String,
-    fieldIndex: Int,
-    allowFallbackTap: Boolean
-  ): Step {
+  private fun typeStep(name: String, delayMs: Long, text: String, fieldIndex: Int): Step {
     return Step(name, delayMs) { done ->
       copyToClipboard(text)
-      waitForInput(450L) { found ->
+      waitForInput(300L) { found ->
         if (found) {
           done(typeText(text, fieldIndex))
-        } else if (allowFallbackTap) {
-          val targetPoint = if (fieldIndex == 0) point(EMAIL_FIRST) else point(EMAIL_SECOND)
-          tapAt(targetPoint) {
+        } else {
+          val fallbackPoint = if (fieldIndex == 0) point(EMAIL_FIRST) else point(EMAIL_SECOND)
+          tapAt(fallbackPoint) {
             handler.postDelayed({
-              val afterNodes = findInputNodes()
-              if (afterNodes.isNotEmpty()) {
+              val nodes = findInputNodes()
+              if (nodes.isNotEmpty()) {
                 done(typeText(text, fieldIndex))
               } else {
-                // Keep clipboard ready with target text and proceed to next field
                 done(true)
               }
-            }, 120L)
+            }, 60L)
           }
-        } else {
-          done(false)
         }
       }
     }
   }
 
-  private fun waitChatClosedStep(name: String, delayMs: Long): Step {
+  private fun waitDialogOrRetryStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
       val id = runId
-      val end = SystemClock.uptimeMillis() + 2600L
-      fun poll() {
+      val deadline = SystemClock.uptimeMillis() + 1200L
+
+      fun checkLoop() {
         if (id != runId) return
-        if (findInputNodes().isEmpty() || SystemClock.uptimeMillis() >= end) {
+        val inputs = findInputNodes()
+        if (inputs.size >= 2 || isEmailModalVisible()) {
+          dialogRetryCount = 0
           done(true)
-        } else {
-          handler.postDelayed({ poll() }, 50L)
+          return
         }
+        if (SystemClock.uptimeMillis() >= deadline) {
+          if (dialogRetryCount < MAX_DIALOG_RETRIES) {
+            dialogRetryCount++
+            buildCommandAndEmailCycle()
+            runNext(id)
+          } else {
+            done(true)
+          }
+          return
+        }
+        handler.postDelayed({ checkLoop() }, 50L)
       }
-      poll()
+
+      checkLoop()
     }
+  }
+
+  private fun isEmailModalVisible(): Boolean {
+    val root = rootInActiveWindow ?: return false
+    val sb = StringBuilder()
+    fun walk(n: AccessibilityNodeInfo?) {
+      if (n == null) return
+      n.text?.toString()?.let { sb.append(it).append(' ') }
+      n.contentDescription?.toString()?.let { sb.append(it).append(' ') }
+      for (i in 0 until n.childCount) {
+        walk(n.getChild(i))
+      }
+    }
+    walk(root)
+    val text = sb.toString().lowercase()
+    return text.contains("set email") ||
+      text.contains("enter your new email") ||
+      text.contains("repeat your new email")
   }
 
   // ---------------------------------------------------------------------------
@@ -256,7 +268,7 @@ class MinecraftAutoService : AccessibilityService() {
       if (ok) {
         done(true)
       } else if (attempts > 1) {
-        handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 90L)
+        handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 50L)
       } else {
         done(false)
       }
@@ -319,7 +331,7 @@ class MinecraftAutoService : AccessibilityService() {
       } else if (SystemClock.uptimeMillis() >= end) {
         callback(false)
       } else {
-        handler.postDelayed({ poll() }, 50L)
+        handler.postDelayed({ poll() }, 40L)
       }
     }
     poll()
@@ -389,8 +401,9 @@ class MinecraftAutoService : AccessibilityService() {
     private const val TARGET_EMAIL = "ovlinaov@gmail.com"
     private const val CHAT_COMMAND = "/changemail"
 
-    private const val TAP_DURATION = 40L
-    private const val AUTO_START_COOLDOWN_MS = 6000L
+    private const val TAP_DURATION = 30L
+    private const val AUTO_START_COOLDOWN_MS = 2000L
+    private const val MAX_DIALOG_RETRIES = 15
 
     const val CHAT_ICON = "chat_icon"
     const val CHAT_INPUT = "chat_input"
