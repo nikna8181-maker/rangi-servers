@@ -476,10 +476,7 @@ class OverlayService : Service() {
           showLargeOverlay()
           refreshNextRankButtonStyle()
         } else {
-          // Only start when inside a server / world screen (not Minecraft main menu)
-          if (!service.isInServerOrWorld()) {
-            return@setOnClickListener
-          }
+          // Turn into icon (bubble) immediately and stay locked until full completion
           isAutomationLocked = true
           isMinimizedToBubble = true
           hideLargeOverlay()
@@ -498,14 +495,8 @@ class OverlayService : Service() {
               }, 300L)
             }
           }
-          val started = service.start()
-          if (!started) {
-            isAutomationLocked = false
-            isMinimizedToBubble = false
-            hideBubble()
-            showLargeOverlay()
-            refreshNextRankButtonStyle()
-          }
+          // Wait 1 second before starting the sequence
+          service.start(startDelayMs = 1000L)
         }
       }
     }
