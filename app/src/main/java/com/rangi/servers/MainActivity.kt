@@ -19,13 +19,13 @@ import androidx.appcompat.app.AppCompatActivity
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
+        const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
         const val PREFS_NAME = "rangi_prefs"
         const val KEY_PLAYER_NAME = "player_name"
         const val KEY_RANK_TITLE = "rank_title"
         const val KEY_RANK_COLOR = "rank_color"
 
-        private val RANK_TITLES = arrayOf(
+        val RANK_TITLES = arrayOf(
             "[Вип]",
             "[Премиум]",
             "[Креатив]",
@@ -40,19 +40,19 @@ class MainActivity : AppCompatActivity() {
             "[Спонсор]"
         )
 
-        private val RANK_COLORS = arrayOf(
-            "#2ECC71", // أخضر
-            "#FF69B4", // وردي
-            "#3498DB", // أزرق
-            "#00BFFF", // أزرق ناصع
-            "#FF8C00", // برتقالي
-            "#E57373", // أحمر بارد
-            "#FF0000", // ناصع أحمر
-            "#F48FB1", // وردي
-            "#4FC3F7", // أزرق بارد
-            "#1B5E20", // أخضر داكن
-            "#D32F2F", // أحمر
-            "#1E88E5"  // أزرق
+        val RANK_COLORS = arrayOf(
+            "#2ECC71",
+            "#FF69B4",
+            "#3498DB",
+            "#00BFFF",
+            "#FF8C00",
+            "#E57373",
+            "#FF0000",
+            "#F48FB1",
+            "#4FC3F7",
+            "#1B5E20",
+            "#D32F2F",
+            "#1E88E5"
         )
     }
 
@@ -86,7 +86,11 @@ class MainActivity : AppCompatActivity() {
                     selectedRankTitle = RANK_TITLES[which]
                     selectedRankColor = RANK_COLORS[which]
                     tvSelectedRank.text = "الرتبة: $selectedRankTitle"
-                    tvSelectedRank.setTextColor(Color.parseColor(selectedRankColor))
+                    try {
+                        tvSelectedRank.setTextColor(Color.parseColor(selectedRankColor))
+                    } catch (_: IllegalArgumentException) {
+                        tvSelectedRank.setTextColor(Color.WHITE)
+                    }
                 }
                 .show()
         }
