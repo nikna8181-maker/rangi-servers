@@ -40,7 +40,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    // Kept empty so window/overlay transitions do not cancel the sequence
+    // Do not cancel or interfere with running automation
   }
 
   override fun onInterrupt() {
@@ -66,7 +66,7 @@ class MinecraftAutoService : AccessibilityService() {
     steps.clear()
     isRunning = true
 
-    buildFullSteps()
+    buildCompleteFlow()
     report("Started")
     runNext(runId)
     return true
@@ -96,36 +96,36 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Sequence: open chat -> wait 1s -> type /addemail -> wait 1s -> send -> email flow
+  // Complete step-by-step sequence until the very end
   // ---------------------------------------------------------------------------
 
-  private fun buildFullSteps() {
+  private fun buildCompleteFlow() {
     steps.clear()
 
-    // 1. Open chat and wait 1 second
-    steps.add(tapStep("open chat", 100L, CHAT_ICON))
-    steps.add(waitStep("wait after opening chat", STEP_WAIT_MS))
+    // 1. Open chat and wait 1s
+    steps.add(tapStep("open chat", 120L, CHAT_ICON))
+    steps.add(waitStep("wait after chat open", STEP_WAIT_MS))
 
-    // 2. Tap chat input bar, set /addemail, and wait 1 second
+    // 2. Tap chat input, write /addemail, and wait 1s
     steps.add(
       tapAndFillStep(
-        name = "type addemail",
+        name = "write /addemail",
         delayMs = 150L,
         fieldIndex = 0,
         text = CHAT_COMMAND,
         pointKey = CHAT_INPUT
       )
     )
-    steps.add(waitStep("wait after typing command", STEP_WAIT_MS))
+    steps.add(waitStep("wait after writing /addemail", STEP_WAIT_MS))
 
-    // 3. Tap send button and wait 1 second for email dialog
-    steps.add(tapStep("send command", 150L, SEND_ARROW))
-    steps.add(waitStep("wait email dialog", AFTER_SEND_WAIT_MS))
+    // 3. Tap send button (->) and wait 1s for Set email dialog
+    steps.add(tapStep("tap send button", 150L, SEND_ARROW))
+    steps.add(waitStep("wait for Set email dialog", AFTER_SEND_WAIT_MS))
 
-    // 4. Email stage (kept intact)
+    // 4. First email frame: tap -> put email -> pause
     steps.add(
       tapAndFillStep(
-        name = "first email box",
+        name = "fill first email frame",
         delayMs = 200L,
         fieldIndex = 0,
         text = TARGET_EMAIL,
@@ -134,9 +134,10 @@ class MinecraftAutoService : AccessibilityService() {
     )
     steps.add(waitStep("pause after first email", 300L))
 
+    // 5. Second email frame: tap -> put same email -> pause
     steps.add(
       tapAndFillStep(
-        name = "second email box",
+        name = "fill second email frame",
         delayMs = 200L,
         fieldIndex = 1,
         text = TARGET_EMAIL,
@@ -145,7 +146,8 @@ class MinecraftAutoService : AccessibilityService() {
     )
     steps.add(waitStep("pause after second email", 300L))
 
-    steps.add(tapStep("final submit", 200L, SUBMIT_BUTTON))
+    // 6. Final confirmation frame (Submit)
+    steps.add(tapStep("tap final submit frame", 200L, SUBMIT_BUTTON))
   }
 
   private fun runNext(id: Int) {
@@ -348,8 +350,8 @@ class MinecraftAutoService : AccessibilityService() {
 
     private val DEFAULT_POINTS = mapOf(
       CHAT_ICON to Pair(0.50f, 0.045f),
-      CHAT_INPUT to Pair(0.45f, 0.94f),
-      SEND_ARROW to Pair(0.95f, 0.94f),
+      CHAT_INPUT to Pair(0.45f, 0.935f),
+      SEND_ARROW to Pair(0.955f, 0.935f),
       EMAIL_FIRST to Pair(0.50f, 0.29f),
       EMAIL_SECOND to Pair(0.50f, 0.47f),
       SUBMIT_BUTTON to Pair(0.50f, 0.62f)
