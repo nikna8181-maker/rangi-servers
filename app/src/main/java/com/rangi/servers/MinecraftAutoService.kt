@@ -29,6 +29,7 @@ class MinecraftAutoService : AccessibilityService() {
   private val handler = Handler(Looper.getMainLooper())
   private val steps = ArrayList<Step>()
   private var runId = 0
+  private var lastAutoStartMs = 0L
 
   @Volatile
   var isRunning = false
@@ -43,7 +44,23 @@ class MinecraftAutoService : AccessibilityService() {
     instance = this
   }
 
-  override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+    if (event == null || isRunning) return
+    val pkg = event.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString()
+    if (pkg != MINECRAFT_PACKAGE) return
+
+    val now = SystemClock.uptimeMillis()
+    if (now - lastAutoStartMs < AUTO_START_COOLDOWN_MS) return
+
+    if (isGameplayScreen()) {
+      lastAutoStartMs = now
+      handler.postDelayed({
+        if (!isRunning && isGameplayScreen()) {
+          start()
+        }
+      }, 450L)
+    }
+  }
 
   override fun onInterrupt() {}
 
@@ -70,14 +87,14 @@ class MinecraftAutoService : AccessibilityService() {
     isRunning = true
 
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
-    steps.add(tapUntilInputStep("focus chat input", 200L, CHAT_INPUT, 3))
-    steps.add(typeStep("type command", 60L, CHAT_COMMAND, 0))
-    steps.add(tapStep("send command", 120L, SEND_ARROW))
-    steps.add(waitChatClosedStep("wait for dialog", 150L))
-    steps.add(tapUntilInputStep("focus first email field", 350L, EMAIL_FIRST, 8))
-    steps.add(typeStep("type first email", 60L, TARGET_EMAIL, 0))
-    steps.add(tapUntilInputStep("focus second email field", 120L, EMAIL_SECOND, 3))
-    steps.add(typeStep("type second email", 120L, TARGET_EMAIL, 1))
+    steps.add(tapUntilInputStep("focus chat input", 120L, CHAT_INPUT, 3))
+    steps.add(typeStep("type command", 40L, CHAT_COMMAND, 0))
+    steps.add(tapStep("send command", 80L, SEND_ARROW))
+    steps.add(waitChatClosedStep("wait for dialog", 100L))
+    steps.add(tapUntilInputStep("focus first email field", 220L, EMAIL_FIRST, 8))
+    steps.add(typeStep("type first email", 40L, TARGET_EMAIL, 0))
+    steps.add(tapUntilInputStep("focus second email field", 80L, EMAIL_SECOND, 3))
+    steps.add(typeStep("type second email", 80L, TARGET_EMAIL, 1))
 
     report("Started")
     runNext(runId)
@@ -100,6 +117,35 @@ class MinecraftAutoService : AccessibilityService() {
 
   fun resetPoints() {
     prefs.edit().clear().apply()
+  }
+
+  // ---------------------------------------------------------------------------
+  // Screen detection
+  // ---------------------------------------------------------------------------
+
+  private fun isGameplayScreen(): Boolean {
+    val root = rootInActiveWindow ?: return false
+    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return false
+    val joined = collectScreenTexts(root).joinToString(" ").lowercase()
+    val blockedMenus = listOf(
+      "play", "settings", "marketplace", "dressing room", "profile",
+      "achievements", "resume game", "save & quit", "options", "video", "audio"
+    )
+    return blockedMenus.none { joined.contains(it) }
+  }
+
+  private fun collectScreenTexts(node: AccessibilityNodeInfo): List<String> {
+    val out = ArrayList<String>()
+    fun walk(n: AccessibilityNodeInfo?) {
+      if (n == null) return
+      n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+      n.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+      for (i in 0 until n.childCount) {
+        walk(n.getChild(i))
+      }
+    }
+    walk(node)
+    return out
   }
 
   // ---------------------------------------------------------------------------
@@ -159,7 +205,7 @@ class MinecraftAutoService : AccessibilityService() {
 
   private fun typeStep(name: String, delayMs: Long, text: String, fieldIndex: Int): Step {
     return Step(name, delayMs) { done ->
-      waitForInput(1500L) { found ->
+      waitForInput(1400L) { found ->
         if (!found) {
           copyToClipboard(text)
           done(false)
@@ -173,13 +219,13 @@ class MinecraftAutoService : AccessibilityService() {
   private fun waitChatClosedStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
       val id = runId
-      val end = SystemClock.uptimeMillis() + 3000L
+      val end = SystemClock.uptimeMillis() + 2800L
       fun poll() {
         if (id != runId) return
         if (findInputNodes().isEmpty() || SystemClock.uptimeMillis() >= end) {
           done(true)
         } else {
-          handler.postDelayed({ poll() }, 60L)
+          handler.postDelayed({ poll() }, 50L)
         }
       }
       poll()
@@ -195,7 +241,7 @@ class MinecraftAutoService : AccessibilityService() {
       if (ok) {
         done(true)
       } else if (attempts > 1) {
-        handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 120L)
+        handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 90L)
       } else {
         done(false)
       }
@@ -205,12 +251,12 @@ class MinecraftAutoService : AccessibilityService() {
   private fun tapUntilInput(p: Pair<Float, Float>, attempts: Int, done: (Boolean) -> Unit) {
     val id = runId
     tapAt(p) { _ ->
-      waitForInput(700L) { found ->
+      waitForInput(650L) { found ->
         if (id == runId) {
           if (found) {
             done(true)
           } else if (attempts > 1) {
-            handler.postDelayed({ tapUntilInput(p, attempts - 1, done) }, 200L)
+            handler.postDelayed({ tapUntilInput(p, attempts - 1, done) }, 160L)
           } else {
             done(false)
           }
@@ -275,7 +321,7 @@ class MinecraftAutoService : AccessibilityService() {
       } else if (SystemClock.uptimeMillis() >= end) {
         callback(false)
       } else {
-        handler.postDelayed({ poll() }, 60L)
+        handler.postDelayed({ poll() }, 50L)
       }
     }
     poll()
@@ -294,8 +340,6 @@ class MinecraftAutoService : AccessibilityService() {
       nodes[0]
     }
 
-    // When a second field exists but only one editable node is exposed,
-    // prefer the focused one so the second email goes to the right place.
     val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
     val finalNode = if (nodes.size < 2 && fieldIndex > 0 && focused != null) focused else target
 
@@ -348,6 +392,7 @@ class MinecraftAutoService : AccessibilityService() {
     private const val CHAT_COMMAND = "/changemail"
 
     private const val TAP_DURATION = 40L
+    private const val AUTO_START_COOLDOWN_MS = 6000L
 
     const val CHAT_ICON = "chat_icon"
     const val CHAT_INPUT = "chat_input"
