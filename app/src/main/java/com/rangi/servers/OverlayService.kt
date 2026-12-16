@@ -40,6 +40,7 @@ class OverlayService : Service() {
   private var overlayView: View? = null
   private var overlayParams: WindowManager.LayoutParams? = null
   private var contentTextView: TextView? = null
+  private var nextRankButton: Button? = null
   private var isOverlayAdded = false
 
   private var bubbleView: View? = null
@@ -85,6 +86,7 @@ class OverlayService : Service() {
       val onMinecraft = isMinecraftInForeground()
       if (onMinecraft) {
         refreshFormattedText()
+        refreshNextRankButtonStyle()
         if (isMinimizedToBubble) {
           hideLargeOverlay()
           showBubble()
@@ -96,7 +98,7 @@ class OverlayService : Service() {
         hideLargeOverlay()
         hideBubble()
       }
-      handler.postDelayed(this, 500L)
+      handler.postDelayed(this, 450L)
     }
   }
 
@@ -119,7 +121,7 @@ class OverlayService : Service() {
         PixelFormat.TRANSLUCENT
       ).apply {
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
-        x = (12 * dp).toInt()
+        x = (10 * dp).toInt()
       }
     }
 
@@ -218,6 +220,20 @@ class OverlayService : Service() {
     val view = bubbleView
     if (view != null && view.visibility != View.GONE) {
       view.visibility = View.GONE
+    }
+  }
+
+  private fun refreshNextRankButtonStyle() {
+    val btn = nextRankButton ?: return
+    val dp = resources.displayMetrics.density
+    val active = MinecraftAutoService.instance?.isRunning == true
+    btn.background = GradientDrawable().apply {
+      setColor(if (active) Color.parseColor("#16A34A") else Color.parseColor("#1D4ED8"))
+      cornerRadius = 8f * dp
+      setStroke(
+        (1.5f * dp).toInt(),
+        if (active) Color.parseColor("#86EFAC") else Color.parseColor("#60A5FA")
+      )
     }
   }
 
@@ -360,62 +376,22 @@ class OverlayService : Service() {
 
     val container = LinearLayout(this)
     container.orientation = LinearLayout.VERTICAL
-    val pad = (12 * dp).toInt()
+    val pad = (9 * dp).toInt()
     container.setPadding(pad, pad, pad, pad)
     container.background = GradientDrawable().apply {
       setColor(Color.parseColor("#E6101218"))
-      cornerRadius = 14f * dp
-      setStroke((2f * dp).toInt(), Color.parseColor("#7C4DFF"))
+      cornerRadius = 12f * dp
+      setStroke((1.5f * dp).toInt(), Color.parseColor("#7C4DFF"))
     }
-
-    // Top bar with compact trigger button and close button
-    val topBar = LinearLayout(this).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      ).apply {
-        bottomMargin = (4 * dp).toInt()
-      }
-    }
-
-    val nextRankBtn = Button(this).apply {
-      text = "Перейти к следующему рангу"
-      textSize = 9f
-      setTextColor(Color.WHITE)
-      typeface = Typeface.DEFAULT_BOLD
-      isAllCaps = false
-      minHeight = 0
-      minimumHeight = 0
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      )
-      setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
-      background = GradientDrawable().apply {
-        setColor(Color.parseColor("#1D4ED8"))
-        cornerRadius = 6f * dp
-        setStroke((1f * dp).toInt(), Color.parseColor("#60A5FA"))
-      }
-      setOnClickListener {
-        MinecraftAutoService.instance?.start()
-      }
-    }
-    topBar.addView(nextRankBtn)
-
-    val spacer = View(this).apply {
-      layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-    }
-    topBar.addView(spacer)
 
     val closeBtn = TextView(this)
     closeBtn.text = "✕"
     closeBtn.setTextColor(Color.parseColor("#FF5555"))
-    closeBtn.textSize = 15f
+    closeBtn.textSize = 13f
     closeBtn.typeface = Typeface.DEFAULT_BOLD
-    val btnPad = (4 * dp).toInt()
-    closeBtn.setPadding(btnPad, 0, btnPad, 0)
+    closeBtn.gravity = Gravity.END
+    val btnPad = (2 * dp).toInt()
+    closeBtn.setPadding(btnPad, 0, btnPad, btnPad)
     closeBtn.setOnClickListener {
       isMinimizedToBubble = true
       hideLargeOverlay()
@@ -423,19 +399,17 @@ class OverlayService : Service() {
         showBubble()
       }
     }
-    topBar.addView(closeBtn)
-
-    container.addView(topBar)
+    container.addView(closeBtn)
 
     val scroll = ScrollView(this)
-    val maxWidthPx = (365 * dp).toInt()
-    val maxHeightPx = (245 * dp).toInt()
+    val maxWidthPx = (260 * dp).toInt()
+    val maxHeightPx = (155 * dp).toInt()
     scroll.layoutParams = LinearLayout.LayoutParams(maxWidthPx, maxHeightPx)
 
     val tv = TextView(this)
-    tv.textSize = 11f
+    tv.textSize = 9.5f
     tv.typeface = Typeface.MONOSPACE
-    tv.setLineSpacing(0f, 1.15f)
+    tv.setLineSpacing(0f, 1.1f)
     contentTextView = tv
 
     scroll.addView(tv)
@@ -445,16 +419,16 @@ class OverlayService : Service() {
     inputBox.hint = "Enter code..."
     inputBox.setHintTextColor(Color.parseColor("#8888AA"))
     inputBox.setTextColor(Color.WHITE)
-    inputBox.textSize = 11f
+    inputBox.textSize = 10f
     inputBox.typeface = Typeface.MONOSPACE
     inputBox.setBackgroundColor(Color.parseColor("#26FFFFFF"))
-    val inputPad = (6 * dp).toInt()
+    val inputPad = (5 * dp).toInt()
     inputBox.setPadding(inputPad, inputPad, inputPad, inputPad)
     val inputLp = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT
     ).apply {
-      topMargin = (6 * dp).toInt()
+      topMargin = (5 * dp).toInt()
     }
     inputBox.layoutParams = inputLp
     inputBox.addTextChangedListener(object : TextWatcher {
@@ -466,6 +440,40 @@ class OverlayService : Service() {
       override fun afterTextChanged(s: Editable?) {}
     })
     container.addView(inputBox)
+
+    // Blue action button placed in the open bottom area; turns green when triggered
+    val actionBtn = Button(this).apply {
+      text = "Перейти к следующему рангу"
+      textSize = 10f
+      setTextColor(Color.WHITE)
+      typeface = Typeface.DEFAULT_BOLD
+      isAllCaps = false
+      minHeight = 0
+      minimumHeight = 0
+      val lp = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        topMargin = (5 * dp).toInt()
+      }
+      layoutParams = lp
+      setPadding(0, (7 * dp).toInt(), 0, (7 * dp).toInt())
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#1D4ED8"))
+        cornerRadius = 8f * dp
+        setStroke((1.5f * dp).toInt(), Color.parseColor("#60A5FA"))
+      }
+      setOnClickListener {
+        background = GradientDrawable().apply {
+          setColor(Color.parseColor("#16A34A"))
+          cornerRadius = 8f * dp
+          setStroke((1.5f * dp).toInt(), Color.parseColor("#86EFAC"))
+        }
+        MinecraftAutoService.instance?.start()
+      }
+    }
+    nextRankButton = actionBtn
+    container.addView(actionBtn)
 
     val snowOverlay = SnowOverlayView(this, dp).apply {
       layoutParams = FrameLayout.LayoutParams(
@@ -499,15 +507,15 @@ class OverlayService : Service() {
 
     private fun initFlakes(w: Int, h: Int) {
       flakes.clear()
-      val count = 24
+      val count = 18
       for (i in 0 until count) {
         flakes.add(
           Flake(
             x = Random.nextFloat() * w.coerceAtLeast(1),
             y = Random.nextFloat() * h.coerceAtLeast(1),
-            radius = (1.5f + Random.nextFloat() * 2.2f) * dp,
-            speedY = (0.8f + Random.nextFloat() * 1.6f) * dp,
-            driftX = (-0.4f + Random.nextFloat() * 0.8f) * dp,
+            radius = (1.2f + Random.nextFloat() * 1.8f) * dp,
+            speedY = (0.7f + Random.nextFloat() * 1.4f) * dp,
+            driftX = (-0.35f + Random.nextFloat() * 0.7f) * dp,
             alpha = Random.nextInt(90, 210)
           )
         )
