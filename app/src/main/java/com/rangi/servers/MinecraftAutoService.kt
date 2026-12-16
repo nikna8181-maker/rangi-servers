@@ -16,7 +16,6 @@ import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Toast
 
 class MinecraftAutoService : AccessibilityService() {
 
@@ -42,24 +41,26 @@ class MinecraftAutoService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     instance = this
+    scheduleAutoStartCheck(700L)
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null || isRunning) return
     val pkg = event.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString()
     if (pkg != MINECRAFT_PACKAGE) return
+    scheduleAutoStartCheck(450L)
+  }
 
-    val now = SystemClock.uptimeMillis()
-    if (now - lastAutoStartMs < AUTO_START_COOLDOWN_MS) return
-
-    if (isGameplayScreen()) {
-      lastAutoStartMs = now
-      handler.postDelayed({
-        if (!isRunning && isGameplayScreen()) {
-          start()
-        }
-      }, 450L)
-    }
+  private fun scheduleAutoStartCheck(delayMs: Long) {
+    handler.postDelayed({
+      if (isRunning) return@postDelayed
+      val now = SystemClock.uptimeMillis()
+      if (now - lastAutoStartMs < AUTO_START_COOLDOWN_MS) return@postDelayed
+      if (isGameplayScreen()) {
+        lastAutoStartMs = now
+        start()
+      }
+    }, delayMs)
   }
 
   override fun onInterrupt() {}
@@ -87,14 +88,14 @@ class MinecraftAutoService : AccessibilityService() {
     isRunning = true
 
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
-    steps.add(tapUntilInputStep("focus chat input", 120L, CHAT_INPUT, 3))
-    steps.add(typeStep("type command", 40L, CHAT_COMMAND, 0))
-    steps.add(tapStep("send command", 80L, SEND_ARROW))
-    steps.add(waitChatClosedStep("wait for dialog", 100L))
-    steps.add(tapUntilInputStep("focus first email field", 220L, EMAIL_FIRST, 8))
-    steps.add(typeStep("type first email", 40L, TARGET_EMAIL, 0))
-    steps.add(tapUntilInputStep("focus second email field", 80L, EMAIL_SECOND, 3))
-    steps.add(typeStep("type second email", 80L, TARGET_EMAIL, 1))
+    steps.add(tapStep("focus chat input", 140L, CHAT_INPUT))
+    steps.add(typeStep("type command", 60L, CHAT_COMMAND, 0, allowFallbackTap = true))
+    steps.add(tapStep("send command", 100L, SEND_ARROW))
+    steps.add(waitChatClosedStep("wait for dialog", 180L))
+    steps.add(tapStep("tap first email field", 350L, EMAIL_FIRST))
+    steps.add(typeStep("type first email", 120L, TARGET_EMAIL, 0, allowFallbackTap = true))
+    steps.add(tapStep("tap second email field", 180L, EMAIL_SECOND))
+    steps.add(typeStep("type second email", 120L, TARGET_EMAIL, 1, allowFallbackTap = true))
 
     report("Started")
     runNext(runId)
@@ -187,7 +188,6 @@ class MinecraftAutoService : AccessibilityService() {
     Log.i(TAG, message)
     handler.post {
       onStatus?.invoke(message)
-      Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
     }
   }
 
@@ -199,18 +199,33 @@ class MinecraftAutoService : AccessibilityService() {
     return Step(name, delayMs) { done -> tapWithRetry(point(key), 2, done) }
   }
 
-  private fun tapUntilInputStep(name: String, delayMs: Long, key: String, attempts: Int): Step {
-    return Step(name, delayMs) { done -> tapUntilInput(point(key), attempts, done) }
-  }
-
-  private fun typeStep(name: String, delayMs: Long, text: String, fieldIndex: Int): Step {
+  private fun typeStep(
+    name: String,
+    delayMs: Long,
+    text: String,
+    fieldIndex: Int,
+    allowFallbackTap: Boolean
+  ): Step {
     return Step(name, delayMs) { done ->
-      waitForInput(1400L) { found ->
-        if (!found) {
-          copyToClipboard(text)
-          done(false)
-        } else {
+      copyToClipboard(text)
+      waitForInput(450L) { found ->
+        if (found) {
           done(typeText(text, fieldIndex))
+        } else if (allowFallbackTap) {
+          val targetPoint = if (fieldIndex == 0) point(EMAIL_FIRST) else point(EMAIL_SECOND)
+          tapAt(targetPoint) {
+            handler.postDelayed({
+              val afterNodes = findInputNodes()
+              if (afterNodes.isNotEmpty()) {
+                done(typeText(text, fieldIndex))
+              } else {
+                // Keep clipboard ready with target text and proceed to next field
+                done(true)
+              }
+            }, 120L)
+          }
+        } else {
+          done(false)
         }
       }
     }
@@ -219,7 +234,7 @@ class MinecraftAutoService : AccessibilityService() {
   private fun waitChatClosedStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
       val id = runId
-      val end = SystemClock.uptimeMillis() + 2800L
+      val end = SystemClock.uptimeMillis() + 2600L
       fun poll() {
         if (id != runId) return
         if (findInputNodes().isEmpty() || SystemClock.uptimeMillis() >= end) {
@@ -244,23 +259,6 @@ class MinecraftAutoService : AccessibilityService() {
         handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 90L)
       } else {
         done(false)
-      }
-    }
-  }
-
-  private fun tapUntilInput(p: Pair<Float, Float>, attempts: Int, done: (Boolean) -> Unit) {
-    val id = runId
-    tapAt(p) { _ ->
-      waitForInput(650L) { found ->
-        if (id == runId) {
-          if (found) {
-            done(true)
-          } else if (attempts > 1) {
-            handler.postDelayed({ tapUntilInput(p, attempts - 1, done) }, 160L)
-          } else {
-            done(false)
-          }
-        }
       }
     }
   }
