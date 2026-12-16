@@ -368,14 +368,54 @@ class OverlayService : Service() {
       setStroke((2f * dp).toInt(), Color.parseColor("#7C4DFF"))
     }
 
+    // Top bar with compact trigger button and close button
+    val topBar = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        bottomMargin = (4 * dp).toInt()
+      }
+    }
+
+    val nextRankBtn = Button(this).apply {
+      text = "Перейти к следующему рангу"
+      textSize = 9f
+      setTextColor(Color.WHITE)
+      typeface = Typeface.DEFAULT_BOLD
+      isAllCaps = false
+      minHeight = 0
+      minimumHeight = 0
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      )
+      setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#1D4ED8"))
+        cornerRadius = 6f * dp
+        setStroke((1f * dp).toInt(), Color.parseColor("#60A5FA"))
+      }
+      setOnClickListener {
+        MinecraftAutoService.instance?.start()
+      }
+    }
+    topBar.addView(nextRankBtn)
+
+    val spacer = View(this).apply {
+      layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+    }
+    topBar.addView(spacer)
+
     val closeBtn = TextView(this)
     closeBtn.text = "✕"
     closeBtn.setTextColor(Color.parseColor("#FF5555"))
     closeBtn.textSize = 15f
     closeBtn.typeface = Typeface.DEFAULT_BOLD
-    closeBtn.gravity = Gravity.END
     val btnPad = (4 * dp).toInt()
-    closeBtn.setPadding(btnPad, 0, btnPad, btnPad)
+    closeBtn.setPadding(btnPad, 0, btnPad, 0)
     closeBtn.setOnClickListener {
       isMinimizedToBubble = true
       hideLargeOverlay()
@@ -383,11 +423,13 @@ class OverlayService : Service() {
         showBubble()
       }
     }
-    container.addView(closeBtn)
+    topBar.addView(closeBtn)
+
+    container.addView(topBar)
 
     val scroll = ScrollView(this)
     val maxWidthPx = (365 * dp).toInt()
-    val maxHeightPx = (230 * dp).toInt()
+    val maxHeightPx = (245 * dp).toInt()
     scroll.layoutParams = LinearLayout.LayoutParams(maxWidthPx, maxHeightPx)
 
     val tv = TextView(this)
@@ -424,32 +466,6 @@ class OverlayService : Service() {
       override fun afterTextChanged(s: Editable?) {}
     })
     container.addView(inputBox)
-
-    // Controller button in Russian: triggers automation once on tap
-    val nextRankBtn = Button(this).apply {
-      text = "Перейти к следующему рангу"
-      textSize = 11f
-      setTextColor(Color.WHITE)
-      typeface = Typeface.DEFAULT_BOLD
-      isAllCaps = false
-      val lp = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      ).apply {
-        topMargin = (6 * dp).toInt()
-      }
-      layoutParams = lp
-      setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt())
-      background = GradientDrawable().apply {
-        setColor(Color.parseColor("#5A189A"))
-        cornerRadius = 8f * dp
-        setStroke((1.5f * dp).toInt(), Color.parseColor("#C77DFF"))
-      }
-      setOnClickListener {
-        MinecraftAutoService.instance?.start()
-      }
-    }
-    container.addView(nextRankBtn)
 
     val snowOverlay = SnowOverlayView(this, dp).apply {
       layoutParams = FrameLayout.LayoutParams(
