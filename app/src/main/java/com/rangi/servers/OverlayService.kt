@@ -476,6 +476,10 @@ class OverlayService : Service() {
           showLargeOverlay()
           refreshNextRankButtonStyle()
         } else {
+          // Only start when inside a server / world screen (not Minecraft main menu)
+          if (!service.isInServerOrWorld()) {
+            return@setOnClickListener
+          }
           isAutomationLocked = true
           isMinimizedToBubble = true
           hideLargeOverlay()
@@ -494,7 +498,14 @@ class OverlayService : Service() {
               }, 300L)
             }
           }
-          service.start()
+          val started = service.start()
+          if (!started) {
+            isAutomationLocked = false
+            isMinimizedToBubble = false
+            hideBubble()
+            showLargeOverlay()
+            refreshNextRankButtonStyle()
+          }
         }
       }
     }
