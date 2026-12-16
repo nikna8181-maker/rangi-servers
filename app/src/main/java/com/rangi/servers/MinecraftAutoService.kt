@@ -45,7 +45,7 @@ class MinecraftAutoService : AccessibilityService() {
     val activePkg = rootInActiveWindow?.packageName?.toString()
     val currentPkg = activePkg ?: eventPkg
 
-    if (currentPkg != MINECRAFT_PACKAGE && isRunning) {
+    if (currentPkg != null && currentPkg != MINECRAFT_PACKAGE && isRunning) {
       stop()
     }
   }
@@ -61,7 +61,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Public API
+  // Public API (overlay only starts and stops this service)
   // ---------------------------------------------------------------------------
 
   fun start(): Boolean {
@@ -84,6 +84,7 @@ class MinecraftAutoService : AccessibilityService() {
     handler.removeCallbacksAndMessages(null)
     steps.clear()
     isRunning = false
+    report("Stopped")
   }
 
   fun resetEmailLock() {
@@ -102,25 +103,18 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Ordered stages: chat -> /changemail -> pause -> send -> wait 1s -> box1 -> pause -> box2 -> pause -> submit
+  // Ordered flow inside Minecraft only (never touches overlay fields)
   // ---------------------------------------------------------------------------
 
   private fun buildOrderedSteps() {
     steps.clear()
 
-    // Stage 1: tap chat icon
-    steps.add(
-      clickNodeOrPointStep(
-        name = "tap chat icon",
-        delayMs = 0L,
-        keywords = listOf("chat", "message", "чат"),
-        fallbackKey = CHAT_ICON
-      )
-    )
+    // 1. Tap chat icon
+    steps.add(tapStep("open chat", 0L, CHAT_ICON))
 
-    // Type /changemail into chat and pause briefly
+    // 2. Tap chat input bar and set /changemail in Minecraft chat
     steps.add(
-      fillFieldStep(
+      fillMinecraftFieldStep(
         name = "type changemail",
         delayMs = 300L,
         fieldIndex = 0,
@@ -130,22 +124,13 @@ class MinecraftAutoService : AccessibilityService() {
     )
     steps.add(waitStep("pause after command", 250L))
 
-    // Tap send / done
-    steps.add(
-      clickNodeOrPointStep(
-        name = "tap send",
-        delayMs = 100L,
-        keywords = listOf("send", "submit", "отправить"),
-        fallbackKey = SEND_ARROW
-      )
-    )
+    // 3. Tap send button and wait 1 second for email window
+    steps.add(tapStep("send command", 100L, SEND_ARROW))
+    steps.add(waitStep("wait email window", AFTER_SEND_WAIT_MS))
 
-    // Wait 1 second for Set email dialog to appear
-    steps.add(waitStep("wait 1s for email dialog", AFTER_SEND_WAIT_MS))
-
-    // First bar: tap and set email, then pause
+    // 4. First email bar
     steps.add(
-      fillFieldStep(
+      fillMinecraftFieldStep(
         name = "first email bar",
         delayMs = 150L,
         fieldIndex = 0,
@@ -155,9 +140,9 @@ class MinecraftAutoService : AccessibilityService() {
     )
     steps.add(waitStep("pause after first bar", 250L))
 
-    // Second bar: tap and set same email, then pause
+    // 5. Second email bar
     steps.add(
-      fillFieldStep(
+      fillMinecraftFieldStep(
         name = "second email bar",
         delayMs = 150L,
         fieldIndex = 1,
@@ -167,15 +152,8 @@ class MinecraftAutoService : AccessibilityService() {
     )
     steps.add(waitStep("pause after second bar", 250L))
 
-    // Final bar/button: tap Submit to complete
-    steps.add(
-      clickNodeOrPointStep(
-        name = "final submit bar",
-        delayMs = 150L,
-        keywords = listOf("submit", "ok", "confirm", "done"),
-        fallbackKey = SUBMIT_BUTTON
-      )
-    )
+    // 6. Final white button (Submit)
+    steps.add(tapStep("submit button", 150L, SUBMIT_BUTTON))
   }
 
   private fun runNext(id: Int) {
@@ -221,25 +199,15 @@ class MinecraftAutoService : AccessibilityService() {
     }
   }
 
-  private fun clickNodeOrPointStep(
-    name: String,
-    delayMs: Long,
-    keywords: List<String>,
-    fallbackKey: String
-  ): Step {
+  private fun tapStep(name: String, delayMs: Long, key: String): Step {
     return Step(name, delayMs) { done ->
-      val node = findMatchingClickableNode(keywords)
-      if (node != null && clickNode(node)) {
-        done()
-        return@Step
-      }
-      tapAt(point(fallbackKey)) {
+      tapAt(point(key)) {
         done()
       }
     }
   }
 
-  private fun fillFieldStep(
+  private fun fillMinecraftFieldStep(
     name: String,
     delayMs: Long,
     fieldIndex: Int,
@@ -249,7 +217,7 @@ class MinecraftAutoService : AccessibilityService() {
     return Step(name, delayMs) { done ->
       tapAt(point(fallbackKey)) {
         handler.postDelayed({
-          val editables = findEditableNodes()
+          val editables = findMinecraftEditableNodes()
           if (editables.isNotEmpty()) {
             val idx = if (editables.size >= 2) {
               minOf(fieldIndex, editables.size - 1)
@@ -265,60 +233,44 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // AccessibilityNodeInfo helpers
+  // Minecraft-only editable node helpers (ignores overlay view completely)
   // ---------------------------------------------------------------------------
 
-  private fun findMatchingClickableNode(keywords: List<String>): AccessibilityNodeInfo? {
-    val root = rootInActiveWindow ?: return null
-    val lowerKeywords = keywords.map { it.lowercase() }
-    var matched: AccessibilityNodeInfo? = null
-
-    fun walk(node: AccessibilityNodeInfo?) {
-      if (node == null || matched != null) return
-      val label = ((node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: ""))
-        .trim()
-        .lowercase()
-      if (label.isNotEmpty() && lowerKeywords.any { label.contains(it) }) {
-        matched = node
-        return
-      }
-      for (i in 0 until node.childCount) {
-        walk(node.getChild(i))
-      }
-    }
-
-    walk(root)
-    return matched
-  }
-
-  private fun clickNode(node: AccessibilityNodeInfo): Boolean {
-    var current: AccessibilityNodeInfo? = node
-    while (current != null) {
-      if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-        return true
-      }
-      current = current.parent
-    }
-    return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-  }
-
-  private fun findEditableNodes(): List<AccessibilityNodeInfo> {
+  private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
     val root = rootInActiveWindow ?: return emptyList()
+    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return emptyList()
+
     val result = ArrayList<AccessibilityNodeInfo>()
-    collectEditable(root, result)
+    collectMinecraftEditable(root, result)
     if (result.isEmpty()) {
       val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-      if (focused != null && focused.isEditable) result.add(focused)
+      if (focused != null && focused.isEditable && !isOverlayNode(focused)) {
+        result.add(focused)
+      }
     }
     return result
   }
 
-  private fun collectEditable(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
-    if (node.isEditable) out.add(node)
+  private fun collectMinecraftEditable(
+    node: AccessibilityNodeInfo,
+    out: MutableList<AccessibilityNodeInfo>
+  ) {
+    if (isOverlayNode(node)) return
+    if (node.isEditable) {
+      out.add(node)
+    }
     for (i in 0 until node.childCount) {
       val child = node.getChild(i) ?: continue
-      collectEditable(child, out)
+      collectMinecraftEditable(child, out)
     }
+  }
+
+  private fun isOverlayNode(node: AccessibilityNodeInfo): Boolean {
+    val pkg = node.packageName?.toString() ?: ""
+    if (pkg.isNotEmpty() && pkg != MINECRAFT_PACKAGE) return true
+    val hint = node.hintText?.toString()?.lowercase() ?: ""
+    val text = node.text?.toString()?.lowercase() ?: ""
+    return hint.contains("enter code") || text.contains("enter code")
   }
 
   private fun setNodeText(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -329,7 +281,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Coordinate fallback gestures
+  // Coordinate gestures
   // ---------------------------------------------------------------------------
 
   private fun tapAt(p: Pair<Float, Float>, done: () -> Unit) {
