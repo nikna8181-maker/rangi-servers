@@ -307,4 +307,75 @@ class OverlayService : Service() {
 
   private fun buildFloatingBubble(dp: Float): View {
     val sizePx = (48 * dp).toInt()
-    val bubble =
+    val bubble = TextView(this).apply {
+      text = "MC"
+      setTextColor(Color.WHITE)
+      textSize = 13f
+      typeface = Typeface.DEFAULT_BOLD
+      gravity = Gravity.CENTER
+      layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Color.parseColor("#E61A1429"))
+        setStroke((2f * dp).toInt(), Color.parseColor("#7C4DFF"))
+      }
+    }
+
+    var initialX = 0
+    var initialY = 0
+    var initialTouchX = 0f
+    var initialTouchY = 0f
+    var moved = false
+
+    bubble.setOnTouchListener { v, event ->
+      val params = bubbleParams ?: return@setOnTouchListener false
+      val wm = windowManager ?: return@setOnTouchListener false
+      when (event.action) {
+        MotionEvent.ACTION_DOWN -> {
+          initialX = params.x
+          initialY = params.y
+          initialTouchX = event.rawX
+          initialTouchY = event.rawY
+          moved = false
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val dx = (event.rawX - initialTouchX).toInt()
+          val dy = (event.rawY - initialTouchY).toInt()
+          if (abs(dx) > 8 || abs(dy) > 8) {
+            moved = true
+          }
+          params.x = initialX + dx
+          params.y = initialY + dy
+          try {
+            if (isBubbleAdded) {
+              wm.updateViewLayout(v, params)
+            }
+          } catch (_: Exception) {
+          }
+          true
+        }
+        MotionEvent.ACTION_UP -> {
+          if (!moved) {
+            isMinimizedToBubble = false
+            hideBubble()
+            refreshFormattedText()
+            showLargeOverlay()
+          }
+          true
+        }
+        else -> false
+      }
+    }
+
+    return bubble
+  }
+
+  private fun buildLargeOverlay(dp: Float): View {
+    val rootFrame = FrameLayout(this)
+
+    val container = LinearLayout(this)
+    container.orientation = LinearLayout.VERTICAL
+    val pad = (9 * dp).toInt()
+    container.setPadding(pad, pad, pad, pad)
+    container.background = GradientDrawable
