@@ -73,7 +73,7 @@ class MinecraftAutoService : AccessibilityService() {
     steps.clear()
     isRunning = true
 
-    buildNodeFirstSteps()
+    buildOrderedSteps()
     report("Started")
     runNext(runId)
     return true
@@ -102,71 +102,76 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Sequence: open chat -> set /changemail -> send -> wait 1s -> email1 -> email2 -> submit
+  // Ordered stages: chat -> /changemail -> pause -> send -> wait 1s -> box1 -> pause -> box2 -> pause -> submit
   // ---------------------------------------------------------------------------
 
-  private fun buildNodeFirstSteps() {
+  private fun buildOrderedSteps() {
     steps.clear()
 
-    // 1. Open chat via node or fallback point
+    // Stage 1: tap chat icon
     steps.add(
       clickNodeOrPointStep(
-        name = "open chat",
+        name = "tap chat icon",
         delayMs = 0L,
         keywords = listOf("chat", "message", "чат"),
         fallbackKey = CHAT_ICON
       )
     )
 
-    // 2. Fill command in editable node or fallback point
+    // Type /changemail into chat and pause briefly
     steps.add(
       fillFieldStep(
-        name = "set command",
+        name = "type changemail",
         delayMs = 300L,
         fieldIndex = 0,
         text = CHAT_COMMAND,
         fallbackKey = CHAT_INPUT
       )
     )
+    steps.add(waitStep("pause after command", 250L))
 
-    // 3. Send command via send node or fallback point, then wait 1 second
+    // Tap send / done
     steps.add(
       clickNodeOrPointStep(
-        name = "send command",
-        delayMs = 250L,
+        name = "tap send",
+        delayMs = 100L,
         keywords = listOf("send", "submit", "отправить"),
         fallbackKey = SEND_ARROW
       )
     )
-    steps.add(waitStep("wait email dialog", AFTER_SEND_WAIT_MS))
 
-    // 4. First email field: node first, fallback point second
+    // Wait 1 second for Set email dialog to appear
+    steps.add(waitStep("wait 1s for email dialog", AFTER_SEND_WAIT_MS))
+
+    // First bar: tap and set email, then pause
     steps.add(
       fillFieldStep(
-        name = "first email field",
+        name = "first email bar",
         delayMs = 150L,
         fieldIndex = 0,
         text = TARGET_EMAIL,
         fallbackKey = EMAIL_FIRST
       )
     )
+    steps.add(waitStep("pause after first bar", 250L))
 
-    // 5. Second email field: node first, fallback point second
+    // Second bar: tap and set same email, then pause
     steps.add(
       fillFieldStep(
-        name = "second email field",
-        delayMs = 250L,
+        name = "second email bar",
+        delayMs = 150L,
         fieldIndex = 1,
         text = TARGET_EMAIL,
         fallbackKey = EMAIL_SECOND
       )
     )
+    steps.add(waitStep("pause after second bar", 250L))
 
-    // 6. Final Submit button: node first, fallback point second
+    // Final bar/button: tap Submit to complete
     steps.add(
       clickNodeOrPointStep(
-        name = "final submit",
-        delayMs = 250L,
+        name = "final submit bar",
+        delayMs = 150L,
         keywords = listOf("submit", "ok", "confirm", "done"),
         fallbackKey = SUBMIT_BUTTON
       )
@@ -177,7 +182,7 @@ class MinecraftAutoService : AccessibilityService() {
     if (id != runId) return
     if (steps.isEmpty()) {
       isRunning = false
-      report("Done")
+      report("Completed")
       return
     }
     val step = steps.removeAt(0)
@@ -207,7 +212,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Node-first step builders with coordinate fallback
+  // Step builders
   // ---------------------------------------------------------------------------
 
   private fun waitStep(name: String, delayMs: Long): Step {
@@ -242,30 +247,16 @@ class MinecraftAutoService : AccessibilityService() {
     fallbackKey: String
   ): Step {
     return Step(name, delayMs) { done ->
-      val editables = findEditableNodes()
-      if (editables.isNotEmpty()) {
-        val target = if (editables.size >= 2) {
-          editables[minOf(fieldIndex, editables.size - 1)]
-        } else {
-          editables[0]
-        }
-        if (setNodeText(target, text)) {
-          done()
-          return@Step
-        }
-      }
-
-      // Fallback to coordinate tap if editable node was not directly set
       tapAt(point(fallbackKey)) {
         handler.postDelayed({
-          val afterTapEditables = findEditableNodes()
-          if (afterTapEditables.isNotEmpty()) {
-            val idx = if (afterTapEditables.size >= 2) {
-              minOf(fieldIndex, afterTapEditables.size - 1)
+          val editables = findEditableNodes()
+          if (editables.isNotEmpty()) {
+            val idx = if (editables.size >= 2) {
+              minOf(fieldIndex, editables.size - 1)
             } else {
               0
             }
-            setNodeText(afterTapEditables[idx], text)
+            setNodeText(editables[idx], text)
           }
           done()
         }, 120L)
