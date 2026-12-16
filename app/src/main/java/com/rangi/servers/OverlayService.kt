@@ -467,9 +467,6 @@ class OverlayService : Service() {
       }
       setOnClickListener {
         val service = MinecraftAutoService.instance ?: return@setOnClickListener
-        if (!service.canStartInWorld()) {
-          return@setOnClickListener
-        }
         if (service.isRunning) {
           service.stop()
           isAutomationLocked = false
