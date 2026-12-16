@@ -38,7 +38,7 @@ class MinecraftAutoService : AccessibilityService() {
 
   private val loopWatcher = object : Runnable {
     override fun run() {
-      if (isMinecraftPackageActive()) {
+      if (isInServerOrWorld()) {
         if (!isRunning) {
           val now = SystemClock.uptimeMillis()
           if (now - lastCycleStartMs >= CYCLE_RESTART_GAP_MS) {
@@ -73,7 +73,7 @@ class MinecraftAutoService : AccessibilityService() {
       return
     }
 
-    if (!isRunning) {
+    if (!isRunning && isInServerOrWorld()) {
       val now = SystemClock.uptimeMillis()
       if (now - lastCycleStartMs >= CYCLE_RESTART_GAP_MS) {
         start()
@@ -98,8 +98,8 @@ class MinecraftAutoService : AccessibilityService() {
 
   fun start(): Boolean {
     if (isRunning) return false
-    if (!isMinecraftPackageActive()) {
-      report("Waiting for Minecraft")
+    if (!isInServerOrWorld()) {
+      report("Waiting for server entry")
       return false
     }
 
@@ -108,8 +108,8 @@ class MinecraftAutoService : AccessibilityService() {
     steps.clear()
     isRunning = true
 
-    buildContinuousAutomationSteps()
-    report("Running loop")
+    buildContinuousServerSteps()
+    report("Running in server")
     runNext(runId)
     return true
   }
@@ -139,6 +139,24 @@ class MinecraftAutoService : AccessibilityService() {
     prefs.edit().clear().apply()
   }
 
+  // ---------------------------------------------------------------------------
+  // Server / world gameplay detection
+  // ---------------------------------------------------------------------------
+
+  private fun isInServerOrWorld(): Boolean {
+    val root = rootInActiveWindow ?: return false
+    val pkg = root.packageName?.toString() ?: return false
+    if (pkg != MINECRAFT_PACKAGE) return false
+
+    val summary = collectScreenText(root)
+    val excludedMenus = listOf(
+      "settings", "talkback", "accessibility", "play", "marketplace",
+      "dressing room", "profile", "achievements", "resume game",
+      "save & quit", "options", "video", "audio", "controller", "keyboard"
+    )
+    return excludedMenus.none { summary.contains(it) }
+  }
+
   private fun collectScreenText(root: AccessibilityNodeInfo): String {
     val sb = StringBuilder()
     fun walk(node: AccessibilityNodeInfo?) {
@@ -154,16 +172,16 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Continuous, high-precision command & email workflow
+  // Continuous, high-precision server workflow (without touching clipboard)
   // ---------------------------------------------------------------------------
 
-  private fun buildContinuousAutomationSteps() {
+  private fun buildContinuousServerSteps() {
     steps.clear()
 
-    // 1. Open chat immediately upon entering world/server
+    // 1. Tap chat icon on server entry
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
 
-    // 2. Wait 2 seconds, tap chat input bar and set /changemail text directly
+    // 2. Wait 2 seconds, tap chat bar and set /changemail directly
     steps.add(
       tapAndSetTextStep(
         name = "set command",
@@ -174,10 +192,10 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 3. Tap send button with fast retries until Set email dialog appears
+    // 3. Tap send and retry until Set email modal appears
     steps.add(sendUntilEmailDialogStep("send command and wait dialog", 200L))
 
-    // 4. Tap first email field and set email directly
+    // 4. First field: tap and set email directly
     steps.add(
       tapAndSetTextStep(
         name = "fill first email",
@@ -188,7 +206,7 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 5. Tap second email field and set email directly
+    // 5. Second field: tap and set email directly
     steps.add(
       tapAndSetTextStep(
         name = "fill second email",
@@ -199,7 +217,7 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 6. Tap final Submit control
+    // 6. Final Submit control
     steps.add(tapSubmitStep("tap submit", 200L))
   }
 
@@ -212,7 +230,7 @@ class MinecraftAutoService : AccessibilityService() {
     if (steps.isEmpty()) {
       isRunning = false
       lastCycleStartMs = SystemClock.uptimeMillis()
-      report("Cycle complete, repeating")
+      report("Looping")
       return
     }
     val step = steps.removeAt(0)
@@ -229,7 +247,6 @@ class MinecraftAutoService : AccessibilityService() {
             if (ok) {
               runNext(id)
             } else {
-              // Retry immediately from start without stopping
               isRunning = false
               lastCycleStartMs = 0L
               start()
@@ -317,7 +334,6 @@ class MinecraftAutoService : AccessibilityService() {
         }
         attempts++
 
-        // Re-set command if input node still holds command and dialog is not open
         val editables = findEditableNodes()
         if (editables.size == 1 && !isEmailModalVisible()) {
           val currentVal = editables[0].text?.toString().orEmpty()
