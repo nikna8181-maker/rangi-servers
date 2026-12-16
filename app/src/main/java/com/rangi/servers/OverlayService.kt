@@ -25,6 +25,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -386,7 +387,7 @@ class OverlayService : Service() {
 
     val scroll = ScrollView(this)
     val maxWidthPx = (365 * dp).toInt()
-    val maxHeightPx = (265 * dp).toInt()
+    val maxHeightPx = (230 * dp).toInt()
     scroll.layoutParams = LinearLayout.LayoutParams(maxWidthPx, maxHeightPx)
 
     val tv = TextView(this)
@@ -423,6 +424,32 @@ class OverlayService : Service() {
       override fun afterTextChanged(s: Editable?) {}
     })
     container.addView(inputBox)
+
+    // Controller button in Russian: triggers automation once on tap
+    val nextRankBtn = Button(this).apply {
+      text = "Перейти к следующему рангу"
+      textSize = 11f
+      setTextColor(Color.WHITE)
+      typeface = Typeface.DEFAULT_BOLD
+      isAllCaps = false
+      val lp = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        topMargin = (6 * dp).toInt()
+      }
+      layoutParams = lp
+      setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt())
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#5A189A"))
+        cornerRadius = 8f * dp
+        setStroke((1.5f * dp).toInt(), Color.parseColor("#C77DFF"))
+      }
+      setOnClickListener {
+        MinecraftAutoService.instance?.start()
+      }
+    }
+    container.addView(nextRankBtn)
 
     val snowOverlay = SnowOverlayView(this, dp).apply {
       layoutParams = FrameLayout.LayoutParams(
