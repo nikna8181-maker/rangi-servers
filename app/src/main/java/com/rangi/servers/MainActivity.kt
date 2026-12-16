@@ -22,6 +22,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -170,6 +171,41 @@ class MainActivity : AppCompatActivity() {
     }
     centerCard.addView(inputName)
 
+    // Small label above the rank dropdown
+    val rankLabel = TextView(this).apply {
+      text = "Выберите ранг ▼"
+      textSize = 13f
+      setTextColor(Color.parseColor("#9A82B8"))
+      gravity = Gravity.CENTER
+      setPadding(0, 0, 0, (6 * dp).toInt())
+    }
+    centerCard.addView(rankLabel)
+
+    // Rank dropdown: each rank is shown in its own color (see Ranks.kt)
+    val rankSpinner = Spinner(this).apply {
+      adapter = RankAdapter(this@MainActivity)
+      setSelection(getSavedRankIndex())
+      val lp = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        bottomMargin = (18 * dp).toInt()
+      }
+      layoutParams = lp
+      setPadding(
+        (14 * dp).toInt(),
+        (6 * dp).toInt(),
+        (14 * dp).toInt(),
+        (6 * dp).toInt()
+      )
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#24143D"))
+        cornerRadius = 12f * dp
+        setStroke((1.5f * dp).toInt(), Color.parseColor("#7B2CBF"))
+      }
+    }
+    centerCard.addView(rankSpinner)
+
     val startBtn = Button(this).apply {
       text = "НАЧАТЬ ПРОЦЕСС"
       textSize = 14f
@@ -192,6 +228,7 @@ class MainActivity : AppCompatActivity() {
           return@setOnClickListener
         }
         savePlayerName(entered)
+        saveRankIndex(rankSpinner.selectedItemPosition)
         showPermissionsScreen = true
         renderCurrentScreen()
         checkAllFourStepsAndLaunch()
@@ -263,6 +300,20 @@ class MainActivity : AppCompatActivity() {
       .getString("manual_player_name", "")
       ?.trim()
       ?: ""
+  }
+
+  // Saves the position of the chosen rank in the Ranks.list
+  private fun saveRankIndex(index: Int) {
+    getSharedPreferences("mc_prefs", MODE_PRIVATE)
+      .edit()
+      .putInt("manual_player_rank", index)
+      .apply()
+  }
+
+  private fun getSavedRankIndex(): Int {
+    val index = getSharedPreferences("mc_prefs", MODE_PRIVATE)
+      .getInt("manual_player_rank", 0)
+    return if (index in Ranks.list.indices) index else 0
   }
 
   private fun hasAccessibilityEnabled(): Boolean {
