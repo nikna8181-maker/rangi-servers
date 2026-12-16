@@ -26,8 +26,7 @@ class MinecraftAutoService : AccessibilityService() {
   private val handler = Handler(Looper.getMainLooper())
   private val steps = ArrayList<Step>()
   private var runId = 0
-  private var lastAutoStartMs = 0L
-  private var emailSessionCompleted = false
+  private var lastCycleStartMs = 0L
 
   @Volatile
   var isRunning = false
@@ -37,10 +36,27 @@ class MinecraftAutoService : AccessibilityService() {
 
   private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
 
+  private val loopWatcher = object : Runnable {
+    override fun run() {
+      if (isMinecraftPackageActive()) {
+        if (!isRunning) {
+          val now = SystemClock.uptimeMillis()
+          if (now - lastCycleStartMs >= CYCLE_RESTART_GAP_MS) {
+            start()
+          }
+        }
+      } else if (isRunning) {
+        stop()
+      }
+      handler.postDelayed(this, WATCH_INTERVAL_MS)
+    }
+  }
+
   override fun onServiceConnected() {
     super.onServiceConnected()
     instance = this
-    scheduleMinecraftCheck(150L)
+    handler.removeCallbacks(loopWatcher)
+    handler.post(loopWatcher)
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -50,30 +66,19 @@ class MinecraftAutoService : AccessibilityService() {
     val activePkg = rootInActiveWindow?.packageName?.toString()
     val currentPkg = activePkg ?: eventPkg
 
-    // Stop immediately if user leaves Minecraft
     if (currentPkg != MINECRAFT_PACKAGE) {
       if (isRunning) {
         stop()
       }
-      emailSessionCompleted = false
       return
     }
 
-    if (!isRunning && !emailSessionCompleted) {
-      scheduleMinecraftCheck(100L)
-    }
-  }
-
-  private fun scheduleMinecraftCheck(delayMs: Long) {
-    handler.postDelayed({
-      if (isRunning || emailSessionCompleted) return@postDelayed
+    if (!isRunning) {
       val now = SystemClock.uptimeMillis()
-      if (now - lastAutoStartMs < AUTO_START_COOLDOWN_MS) return@postDelayed
-      if (isMinecraftPackageActive()) {
-        lastAutoStartMs = now
+      if (now - lastCycleStartMs >= CYCLE_RESTART_GAP_MS) {
         start()
       }
-    }, delayMs)
+    }
   }
 
   override fun onInterrupt() {
@@ -82,6 +87,7 @@ class MinecraftAutoService : AccessibilityService() {
 
   override fun onDestroy() {
     stop()
+    handler.removeCallbacks(loopWatcher)
     if (instance === this) instance = null
     super.onDestroy()
   }
@@ -93,17 +99,17 @@ class MinecraftAutoService : AccessibilityService() {
   fun start(): Boolean {
     if (isRunning) return false
     if (!isMinecraftPackageActive()) {
-      report("Not inside Minecraft")
+      report("Waiting for Minecraft")
       return false
     }
 
     runId++
-    emailSessionCompleted = false
+    lastCycleStartMs = SystemClock.uptimeMillis()
     steps.clear()
     isRunning = true
 
-    buildCommandAndEmailCycle()
-    report("Started")
+    buildContinuousAutomationSteps()
+    report("Running loop")
     runNext(runId)
     return true
   }
@@ -113,10 +119,13 @@ class MinecraftAutoService : AccessibilityService() {
     handler.removeCallbacksAndMessages(null)
     steps.clear()
     isRunning = false
+    if (instance === this) {
+      handler.postDelayed(loopWatcher, WATCH_INTERVAL_MS)
+    }
   }
 
   fun resetEmailLock() {
-    emailSessionCompleted = false
+    lastCycleStartMs = 0L
   }
 
   fun setPoint(key: String, xFraction: Float, yFraction: Float) {
@@ -145,25 +154,53 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Fast & sequential execution flow (without touching system clipboard)
+  // Continuous, high-precision command & email workflow
   // ---------------------------------------------------------------------------
 
-  private fun buildCommandAndEmailCycle() {
+  private fun buildContinuousAutomationSteps() {
     steps.clear()
-    // 1. Tap chat icon immediately upon entering
+
+    // 1. Open chat immediately upon entering world/server
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
-    // 2. Wait 2 seconds, tap long chat bar and type /changemail directly
-    steps.add(tapAndTypeStep("type command", AFTER_CHAT_OPEN_WAIT_MS, CHAT_INPUT, CHAT_COMMAND, 0))
-    // 3. Tap send button
-    steps.add(tapStep("send command", 250L, SEND_ARROW))
-    // 4. Wait 1 second and verify the Set email dialog appeared
-    steps.add(waitDialogStep("wait email dialog", AFTER_SEND_WAIT_MS))
-    // 5. First field: tap and type email directly
-    steps.add(tapAndTypeStep("first email field", 150L, EMAIL_FIRST, TARGET_EMAIL, 0))
-    // 6. Second field: tap and type email directly
-    steps.add(tapAndTypeStep("second email field", 350L, EMAIL_SECOND, TARGET_EMAIL, 1))
-    // 7. Final button: tap Submit
-    steps.add(tapStep("submit button", 350L, SUBMIT_BUTTON))
+
+    // 2. Wait 2 seconds, tap chat input bar and set /changemail text directly
+    steps.add(
+      tapAndSetTextStep(
+        name = "set command",
+        delayMs = AFTER_CHAT_OPEN_WAIT_MS,
+        pointKey = CHAT_INPUT,
+        text = CHAT_COMMAND,
+        fieldIndex = 0
+      )
+    )
+
+    // 3. Tap send button with fast retries until Set email dialog appears
+    steps.add(sendUntilEmailDialogStep("send command and wait dialog", 200L))
+
+    // 4. Tap first email field and set email directly
+    steps.add(
+      tapAndSetTextStep(
+        name = "fill first email",
+        delayMs = 150L,
+        pointKey = EMAIL_FIRST,
+        text = TARGET_EMAIL,
+        fieldIndex = 0
+      )
+    )
+
+    // 5. Tap second email field and set email directly
+    steps.add(
+      tapAndSetTextStep(
+        name = "fill second email",
+        delayMs = 200L,
+        pointKey = EMAIL_SECOND,
+        text = TARGET_EMAIL,
+        fieldIndex = 1
+      )
+    )
+
+    // 6. Tap final Submit control
+    steps.add(tapSubmitStep("tap submit", 200L))
   }
 
   private fun runNext(id: Int) {
@@ -174,8 +211,8 @@ class MinecraftAutoService : AccessibilityService() {
     }
     if (steps.isEmpty()) {
       isRunning = false
-      emailSessionCompleted = true
-      report("Completed")
+      lastCycleStartMs = SystemClock.uptimeMillis()
+      report("Cycle complete, repeating")
       return
     }
     val step = steps.removeAt(0)
@@ -189,12 +226,23 @@ class MinecraftAutoService : AccessibilityService() {
       try {
         step.action { ok ->
           if (id == runId) {
-            if (ok) runNext(id) else fail("Stopped at: " + step.name)
+            if (ok) {
+              runNext(id)
+            } else {
+              // Retry immediately from start without stopping
+              isRunning = false
+              lastCycleStartMs = 0L
+              start()
+            }
           }
         }
       } catch (e: Exception) {
-        Log.e(TAG, "Step crashed: " + step.name, e)
-        if (id == runId) fail("Crashed at: " + step.name)
+        Log.e(TAG, "Step error: " + step.name, e)
+        if (id == runId) {
+          isRunning = false
+          lastCycleStartMs = 0L
+          start()
+        }
       }
     }, step.delayMs)
   }
@@ -222,10 +270,12 @@ class MinecraftAutoService : AccessibilityService() {
   // ---------------------------------------------------------------------------
 
   private fun tapStep(name: String, delayMs: Long, key: String): Step {
-    return Step(name, delayMs) { done -> tapWithRetry(point(key), 2, done) }
+    return Step(name, delayMs) { done ->
+      tapWithRetry(point(key), 3) { _ -> done(true) }
+    }
   }
 
-  private fun tapAndTypeStep(
+  private fun tapAndSetTextStep(
     name: String,
     delayMs: Long,
     pointKey: String,
@@ -233,39 +283,72 @@ class MinecraftAutoService : AccessibilityService() {
     fieldIndex: Int
   ): Step {
     return Step(name, delayMs) { done ->
+      if (setTextDirect(text, fieldIndex)) {
+        done(true)
+        return@Step
+      }
       tapAt(point(pointKey)) {
-        waitForInput(600L) { found ->
-          if (found) {
-            typeTextDirect(text, fieldIndex)
+        handler.postDelayed({
+          if (!isMinecraftPackageActive()) {
+            done(false)
+            return@postDelayed
           }
+          setTextDirect(text, fieldIndex)
           done(true)
-        }
+        }, 120L)
       }
     }
   }
 
-  private fun waitDialogStep(name: String, delayMs: Long): Step {
+  private fun sendUntilEmailDialogStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
       val id = runId
       var attempts = 0
 
-      fun checkDialog() {
+      fun attemptSend() {
         if (id != runId || !isMinecraftPackageActive()) return
-        if (isEmailModalVisible() || findInputNodes().size >= 2) {
+        if (isEmailModalVisible() || findEditableNodes().size >= 2) {
           done(true)
           return
         }
-        if (attempts >= MAX_DIALOG_CHECKS) {
+        if (attempts >= MAX_SEND_ATTEMPTS) {
           done(true)
           return
         }
         attempts++
+
+        // Re-set command if input node still holds command and dialog is not open
+        val editables = findEditableNodes()
+        if (editables.size == 1 && !isEmailModalVisible()) {
+          val currentVal = editables[0].text?.toString().orEmpty()
+          if (currentVal != CHAT_COMMAND) {
+            setNodeTextDirect(editables[0], CHAT_COMMAND)
+          }
+        }
+
         tapAt(point(SEND_ARROW)) {
-          handler.postDelayed({ checkDialog() }, 500L)
+          handler.postDelayed({
+            if (id != runId || !isMinecraftPackageActive()) return@postDelayed
+            if (isEmailModalVisible() || findEditableNodes().size >= 2) {
+              done(true)
+            } else {
+              attemptSend()
+            }
+          }, SEND_RETRY_DELAY_MS)
         }
       }
 
-      checkDialog()
+      attemptSend()
+    }
+  }
+
+  private fun tapSubmitStep(name: String, delayMs: Long): Step {
+    return Step(name, delayMs) { done ->
+      val submitNode = findSubmitNode()
+      if (submitNode != null) {
+        submitNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+      }
+      tapWithRetry(point(SUBMIT_BUTTON), 2) { _ -> done(true) }
     }
   }
 
@@ -274,7 +357,26 @@ class MinecraftAutoService : AccessibilityService() {
     val text = collectScreenText(root)
     return text.contains("set email") ||
       text.contains("enter your new email") ||
-      text.contains("repeat your new email")
+      text.contains("repeat your new email") ||
+      text.contains("submit")
+  }
+
+  private fun findSubmitNode(): AccessibilityNodeInfo? {
+    val root = rootInActiveWindow ?: return null
+    var match: AccessibilityNodeInfo? = null
+    fun walk(node: AccessibilityNodeInfo?) {
+      if (node == null || match != null) return
+      val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: "").trim().lowercase()
+      if (label == "submit") {
+        match = node
+        return
+      }
+      for (i in 0 until node.childCount) {
+        walk(node.getChild(i))
+      }
+    }
+    walk(root)
+    return match
   }
 
   // ---------------------------------------------------------------------------
@@ -290,7 +392,7 @@ class MinecraftAutoService : AccessibilityService() {
       if (ok) {
         done(true)
       } else if (attempts > 1) {
-        handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 60L)
+        handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 45L)
       } else {
         done(false)
       }
@@ -344,27 +446,11 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Direct text input (never writes to clipboard)
+  // Direct text injection
   // ---------------------------------------------------------------------------
 
-  private fun waitForInput(timeoutMs: Long, callback: (Boolean) -> Unit) {
-    val id = runId
-    val end = SystemClock.uptimeMillis() + timeoutMs
-    fun poll() {
-      if (id != runId || !isMinecraftPackageActive()) return
-      if (findInputNodes().isNotEmpty()) {
-        callback(true)
-      } else if (SystemClock.uptimeMillis() >= end) {
-        callback(false)
-      } else {
-        handler.postDelayed({ poll() }, 40L)
-      }
-    }
-    poll()
-  }
-
-  private fun typeTextDirect(text: String, fieldIndex: Int): Boolean {
-    val nodes = findInputNodes()
+  private fun setTextDirect(text: String, fieldIndex: Int): Boolean {
+    val nodes = findEditableNodes()
     if (nodes.isEmpty()) return false
 
     val target: AccessibilityNodeInfo = if (nodes.size >= 2) {
@@ -383,7 +469,7 @@ class MinecraftAutoService : AccessibilityService() {
     return setNodeTextDirect(finalNode, text)
   }
 
-  private fun findInputNodes(): List<AccessibilityNodeInfo> {
+  private fun findEditableNodes(): List<AccessibilityNodeInfo> {
     val root = rootInActiveWindow ?: return emptyList()
     if (root.packageName?.toString() != MINECRAFT_PACKAGE) return emptyList()
     val result = ArrayList<AccessibilityNodeInfo>()
@@ -421,11 +507,12 @@ class MinecraftAutoService : AccessibilityService() {
     private const val TARGET_EMAIL = "ovlinaov@gmail.com"
     private const val CHAT_COMMAND = "/changemail"
 
-    private const val TAP_DURATION = 35L
-    private const val AUTO_START_COOLDOWN_MS = 1200L
+    private const val TAP_DURATION = 25L
+    private const val WATCH_INTERVAL_MS = 350L
+    private const val CYCLE_RESTART_GAP_MS = 600L
     private const val AFTER_CHAT_OPEN_WAIT_MS = 2000L
-    private const val AFTER_SEND_WAIT_MS = 1000L
-    private const val MAX_DIALOG_CHECKS = 8
+    private const val SEND_RETRY_DELAY_MS = 450L
+    private const val MAX_SEND_ATTEMPTS = 14
 
     const val CHAT_ICON = "chat_icon"
     const val CHAT_INPUT = "chat_input"
