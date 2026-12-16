@@ -172,7 +172,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Continuous, high-precision server workflow (without touching clipboard)
+  // Continuous workflow (hides soft keyboard, fills both fields, clicks Submit)
   // ---------------------------------------------------------------------------
 
   private fun buildContinuousServerSteps() {
@@ -181,9 +181,9 @@ class MinecraftAutoService : AccessibilityService() {
     // 1. Tap chat icon on server entry
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
 
-    // 2. Wait 2 seconds, tap chat bar and set /changemail directly
+    // 2. Wait 2 seconds, set /changemail directly and keep soft keyboard hidden
     steps.add(
-      tapAndSetTextStep(
+      setTextWithoutKeyboardStep(
         name = "set command",
         delayMs = AFTER_CHAT_OPEN_WAIT_MS,
         pointKey = CHAT_INPUT,
@@ -192,12 +192,12 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 3. Tap send and retry until Set email modal appears
+    // 3. Send command and retry until Set email dialog appears
     steps.add(sendUntilEmailDialogStep("send command and wait dialog", 200L))
 
-    // 4. First field: tap and set email directly
+    // 4. First email field: set email directly and hide keyboard
     steps.add(
-      tapAndSetTextStep(
+      setTextWithoutKeyboardStep(
         name = "fill first email",
         delayMs = 150L,
         pointKey = EMAIL_FIRST,
@@ -206,19 +206,19 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 5. Second field: tap and set email directly
+    // 5. Second email field: move to second field, set email directly, hide keyboard
     steps.add(
-      tapAndSetTextStep(
+      setTextWithoutKeyboardStep(
         name = "fill second email",
-        delayMs = 200L,
+        delayMs = 250L,
         pointKey = EMAIL_SECOND,
         text = TARGET_EMAIL,
         fieldIndex = 1
       )
     )
 
-    // 6. Final Submit control
-    steps.add(tapSubmitStep("tap submit", 200L))
+    // 6. Final Submit button: click and complete task
+    steps.add(tapSubmitStep("tap submit", 250L))
   }
 
   private fun runNext(id: Int) {
@@ -230,7 +230,7 @@ class MinecraftAutoService : AccessibilityService() {
     if (steps.isEmpty()) {
       isRunning = false
       lastCycleStartMs = SystemClock.uptimeMillis()
-      report("Looping")
+      report("Task finished, continuing loop")
       return
     }
     val step = steps.removeAt(0)
@@ -286,13 +286,25 @@ class MinecraftAutoService : AccessibilityService() {
   // Step builders
   // ---------------------------------------------------------------------------
 
-  private fun tapStep(name: String, delayMs: Long, key: String): Step {
-    return Step(name, delayMs) { done ->
-      tapWithRetry(point(key), 3) { _ -> done(true) }
+  private fun hideSoftKeyboardIfVisible() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      try {
+        performGlobalAction(GLOBAL_ACTION_HIDE_SOFT_KEYBOARD)
+      } catch (_: Exception) {
+      }
     }
   }
 
-  private fun tapAndSetTextStep(
+  private fun tapStep(name: String, delayMs: Long, key: String): Step {
+    return Step(name, delayMs) { done ->
+      tapWithRetry(point(key), 3) { _ ->
+        hideSoftKeyboardIfVisible()
+        done(true)
+      }
+    }
+  }
+
+  private fun setTextWithoutKeyboardStep(
     name: String,
     delayMs: Long,
     pointKey: String,
@@ -300,19 +312,22 @@ class MinecraftAutoService : AccessibilityService() {
     fieldIndex: Int
   ): Step {
     return Step(name, delayMs) { done ->
-      if (setTextDirect(text, fieldIndex)) {
+      val setOk = setTextDirect(text, fieldIndex)
+      if (!setOk) {
+        tapAt(point(pointKey)) {
+          handler.postDelayed({
+            if (!isMinecraftPackageActive()) {
+              done(false)
+              return@postDelayed
+            }
+            setTextDirect(text, fieldIndex)
+            hideSoftKeyboardIfVisible()
+            done(true)
+          }, 120L)
+        }
+      } else {
+        hideSoftKeyboardIfVisible()
         done(true)
-        return@Step
-      }
-      tapAt(point(pointKey)) {
-        handler.postDelayed({
-          if (!isMinecraftPackageActive()) {
-            done(false)
-            return@postDelayed
-          }
-          setTextDirect(text, fieldIndex)
-          done(true)
-        }, 120L)
       }
     }
   }
@@ -325,11 +340,12 @@ class MinecraftAutoService : AccessibilityService() {
       fun attemptSend() {
         if (id != runId || !isMinecraftPackageActive()) return
         if (isEmailModalVisible() || findEditableNodes().size >= 2) {
+          hideSoftKeyboardIfVisible()
           done(true)
           return
         }
         if (attempts >= MAX_SEND_ATTEMPTS) {
-          done(true)
+          done(false)
           return
         }
         attempts++
@@ -343,9 +359,11 @@ class MinecraftAutoService : AccessibilityService() {
         }
 
         tapAt(point(SEND_ARROW)) {
+          hideSoftKeyboardIfVisible()
           handler.postDelayed({
             if (id != runId || !isMinecraftPackageActive()) return@postDelayed
             if (isEmailModalVisible() || findEditableNodes().size >= 2) {
+              hideSoftKeyboardIfVisible()
               done(true)
             } else {
               attemptSend()
@@ -360,11 +378,15 @@ class MinecraftAutoService : AccessibilityService() {
 
   private fun tapSubmitStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
+      hideSoftKeyboardIfVisible()
       val submitNode = findSubmitNode()
       if (submitNode != null) {
         submitNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
       }
-      tapWithRetry(point(SUBMIT_BUTTON), 2) { _ -> done(true) }
+      tapWithRetry(point(SUBMIT_BUTTON), 3) { _ ->
+        hideSoftKeyboardIfVisible()
+        done(true)
+      }
     }
   }
 
