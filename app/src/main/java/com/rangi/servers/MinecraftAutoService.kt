@@ -104,20 +104,6 @@ class MinecraftAutoService : AccessibilityService() {
     prefs.edit().clear().apply()
   }
 
-  private fun collectScreenText(root: AccessibilityNodeInfo): String {
-    val sb = StringBuilder()
-    fun walk(node: AccessibilityNodeInfo?) {
-      if (node == null) return
-      node.text?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
-      node.contentDescription?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
-      for (i in 0 until node.childCount) {
-        walk(node.getChild(i))
-      }
-    }
-    walk(root)
-    return sb.toString().lowercase()
-  }
-
   // ---------------------------------------------------------------------------
   // Single-run sequence: chat -> /changemail -> send -> email1 -> email2 -> submit
   // ---------------------------------------------------------------------------
@@ -128,7 +114,7 @@ class MinecraftAutoService : AccessibilityService() {
     // 1. Open chat
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
 
-    // 2. Set /changemail and suppress keyboard
+    // 2. Set /changemail directly
     steps.add(
       setTextStep(
         name = "set command",
@@ -223,18 +209,8 @@ class MinecraftAutoService : AccessibilityService() {
   // Step builders
   // ---------------------------------------------------------------------------
 
-  private fun hideSoftKeyboard() {
-    if (Build.VERSION.SDK_INT >= 30) {
-      try {
-        performGlobalAction(GLOBAL_ACTION_HIDE_SOFT_KEYBOARD)
-      } catch (_: Exception) {
-      }
-    }
-  }
-
   private fun waitStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
-      hideSoftKeyboard()
       done(true)
     }
   }
@@ -242,7 +218,6 @@ class MinecraftAutoService : AccessibilityService() {
   private fun tapStep(name: String, delayMs: Long, key: String): Step {
     return Step(name, delayMs) { done ->
       tapWithRetry(point(key), 2) { _ ->
-        hideSoftKeyboard()
         done(true)
       }
     }
@@ -258,7 +233,6 @@ class MinecraftAutoService : AccessibilityService() {
     return Step(name, delayMs) { done ->
       val applied = setTextDirect(text, fieldIndex)
       if (applied) {
-        hideSoftKeyboard()
         done(true)
       } else {
         tapAt(point(pointKey)) {
@@ -268,7 +242,6 @@ class MinecraftAutoService : AccessibilityService() {
               return@postDelayed
             }
             setTextDirect(text, fieldIndex)
-            hideSoftKeyboard()
             done(true)
           }, 120L)
         }
@@ -278,13 +251,11 @@ class MinecraftAutoService : AccessibilityService() {
 
   private fun tapSubmitStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
-      hideSoftKeyboard()
       val submitNode = findSubmitNode()
       if (submitNode != null) {
         submitNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
       }
       tapWithRetry(point(SUBMIT_BUTTON), 2) { _ ->
-        hideSoftKeyboard()
         done(true)
       }
     }
