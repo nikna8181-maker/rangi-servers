@@ -37,12 +37,11 @@ class MinecraftAutoService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     instance = this
-    // Never auto-start when service connects
     isRunning = false
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    // Never auto-start on events; only run when user explicitly taps the button
+    // Triggered strictly by explicit button tap
   }
 
   override fun onInterrupt() {
@@ -56,10 +55,43 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Public API — triggered ONLY when user taps the start button
+  // Public API
   // ---------------------------------------------------------------------------
 
+  fun isReadyInServer(): Boolean {
+    val root = rootInActiveWindow ?: return false
+    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return false
+    val text = collectAllText(root).lowercase()
+
+    // Reject loading screens, main menu, and non-gameplay menus
+    val isLoadingOrMenu =
+      text.contains("loading") ||
+      text.contains("generating world") ||
+      text.contains("building terrain") ||
+      text.contains("dressing room") ||
+      text.contains("marketplace") ||
+      text.contains("achievements") ||
+      (text.contains("play") && text.contains("settings") && !text.contains("chat"))
+
+    if (isLoadingOrMenu) return false
+
+    // Confirm active world/server UI or chat/email controls are present
+    val hasGameplaySignal =
+      text.contains("chat") ||
+      text.contains("exit") ||
+      text.contains("survival") ||
+      text.contains("creative") ||
+      text.contains("submit") ||
+      text.contains("почту") ||
+      findMinecraftEditableNodes().isNotEmpty()
+
+    return hasGameplaySignal
+  }
+
   fun start(startDelayMs: Long = 1500L): Boolean {
+    if (!isReadyInServer()) {
+      return false
+    }
     if (isRunning) {
       stop()
     }
@@ -83,7 +115,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   fun resetEmailLock() {
-    // Kept for compatibility; clipboard is never used
+    // Kept for compatibility
   }
 
   fun setPoint(key: String, xFraction: Float, yFraction: Float) {
@@ -98,21 +130,17 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Sequence:
-  // wait 1.5s -> chat -> /addemail -> send -> email1 -> email2 -> submit -> done
+  // Sequence
   // ---------------------------------------------------------------------------
 
   private fun buildFullSequence(startDelayMs: Long) {
     steps.clear()
 
-    // 1.5s delay after user taps button before first action
     steps.add(waitStep("wait 1.5s after user tap", startDelayMs))
 
-    // 1. Open chat -> wait 1s
     steps.add(tapStep("open chat", 100L, CHAT_ICON))
     steps.add(waitStep("wait 1s after chat open", ONE_SECOND_MS))
 
-    // 2. Write /addemail (no clipboard, dismiss keyboard) -> wait 1s
     steps.add(
       Step("write /addemail", 120L) { done ->
         fillFieldDirectly(fieldIndex = 0, text = CHAT_COMMAND, fallbackKey = CHAT_INPUT) {
@@ -123,11 +151,9 @@ class MinecraftAutoService : AccessibilityService() {
     )
     steps.add(waitStep("wait 1s after /addemail", ONE_SECOND_MS))
 
-    // 3. Tap send button (->) -> wait 1.5s for email dialog
     steps.add(tapStep("tap send button", 150L, SEND_ARROW))
     steps.add(waitStep("wait 1.5s for email dialog", STEP_PAUSE_MS))
 
-    // 4. First email box -> dismiss keyboard -> wait 1.5s
     steps.add(
       Step("fill first email box", 150L) { done ->
         fillFieldDirectly(fieldIndex = 0, text = TARGET_EMAIL, fallbackKey = EMAIL_FIRST) {
@@ -138,7 +164,6 @@ class MinecraftAutoService : AccessibilityService() {
     )
     steps.add(waitStep("wait 1.5s after first email", STEP_PAUSE_MS))
 
-    // 5. Tap second email box -> set text -> dismiss keyboard -> wait 1.5s
     steps.add(
       Step("tap and fill second email box", 150L) { done ->
         tapAt(point(EMAIL_SECOND)) {
@@ -162,7 +187,6 @@ class MinecraftAutoService : AccessibilityService() {
     )
     steps.add(waitStep("wait 1.5s after second email", STEP_PAUSE_MS))
 
-    // 6. Tap final Submit button -> wait 1.5s -> complete
     steps.add(tapStep("tap final submit", 150L, SUBMIT_BUTTON))
     steps.add(waitStep("wait 1.5s after submit", STEP_PAUSE_MS))
   }
@@ -199,10 +223,6 @@ class MinecraftAutoService : AccessibilityService() {
       onStatus?.invoke(message)
     }
   }
-
-  // ---------------------------------------------------------------------------
-  // Step helpers
-  // ---------------------------------------------------------------------------
 
   private fun waitStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
@@ -258,9 +278,18 @@ class MinecraftAutoService : AccessibilityService() {
     }, 180L)
   }
 
-  // ---------------------------------------------------------------------------
-  // Minecraft-only node helpers (never touches overlay or clipboard)
-  // ---------------------------------------------------------------------------
+  private fun collectAllText(node: AccessibilityNodeInfo): String {
+    val sb = StringBuilder()
+    val t = node.text?.toString()
+    val d = node.contentDescription?.toString()
+    if (!t.isNullOrBlank()) sb.append(t).append(' ')
+    if (!d.isNullOrBlank()) sb.append(d).append(' ')
+    for (i in 0 until node.childCount) {
+      val child = node.getChild(i) ?: continue
+      sb.append(collectAllText(child)).append(' ')
+    }
+    return sb.toString()
+  }
 
   private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
     val root = rootInActiveWindow ?: return emptyList()
@@ -305,10 +334,6 @@ class MinecraftAutoService : AccessibilityService() {
     args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
     return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
   }
-
-  // ---------------------------------------------------------------------------
-  // Touch gesture dispatch
-  // ---------------------------------------------------------------------------
 
   private fun tapAt(p: Pair<Float, Float>, done: () -> Unit) {
     val size = screenSize()
@@ -357,10 +382,6 @@ class MinecraftAutoService : AccessibilityService() {
       prefs.getFloat(key + "_y", d.second)
     )
   }
-
-  // ---------------------------------------------------------------------------
-  // Constants
-  // ---------------------------------------------------------------------------
 
   companion object {
     private const val TAG = "MCAuto"
