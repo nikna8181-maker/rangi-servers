@@ -57,7 +57,22 @@ class MinecraftAutoService : AccessibilityService() {
   // Public API
   // ---------------------------------------------------------------------------
 
-  fun start(startDelayMs: Long = 1000L): Boolean {
+  fun isInServer(): Boolean {
+    val root = rootInActiveWindow ?: return true
+    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return false
+    val text = collectAllText(root).lowercase()
+    val isMainMenu =
+      text.contains("dressing room") ||
+      text.contains("marketplace") ||
+      text.contains("achievements") ||
+      (text.contains("play") && text.contains("settings") && !text.contains("chat"))
+    return !isMainMenu
+  }
+
+  fun start(): Boolean {
+    if (!isInServer()) {
+      return false
+    }
     if (isRunning) {
       stop()
     }
@@ -66,7 +81,7 @@ class MinecraftAutoService : AccessibilityService() {
     steps.clear()
     isRunning = true
 
-    buildStepByStepSequence(startDelayMs)
+    buildCompleteSteps()
     report("Started")
     runNext(runId)
     return true
@@ -97,57 +112,69 @@ class MinecraftAutoService : AccessibilityService() {
 
   // ---------------------------------------------------------------------------
   // Step-by-step sequence:
-  // wait 1s -> open chat -> wait -> write /addemail (no keyboard/clipboard) -> wait -> send -> wait -> email flow
+  // open chat -> wait 1s -> write /addemail (no keyboard/clipboard) -> wait 1s -> send -> wait 1.5s -> email flow
   // ---------------------------------------------------------------------------
 
-  private fun buildStepByStepSequence(startDelayMs: Long) {
+  private fun buildCompleteSteps() {
     steps.clear()
 
-    // Initial 1s delay before starting
-    steps.add(waitStep("initial 1s delay", startDelayMs))
+    // 1. Open chat -> wait 1s
+    steps.add(tapStep("open chat", 100L, CHAT_ICON))
+    steps.add(waitStep("wait 1s after opening chat", ONE_SECOND_MS))
 
-    // 1. Open chat -> wait 1.5s
-    steps.add(tapStep("open chat", 150L, CHAT_ICON))
-    steps.add(waitStep("wait after opening chat", STEP_DELAY_MS))
-
-    // 2. Write /addemail directly (no clipboard, dismiss keyboard) -> wait 1.5s
+    // 2. Write /addemail directly (no clipboard, dismiss keyboard) -> wait 1s
     steps.add(
-      Step("write /addemail without keyboard", 150L) { done ->
+      Step("write /addemail", 120L) { done ->
         fillFieldDirectly(fieldIndex = 0, text = CHAT_COMMAND, fallbackKey = CHAT_INPUT) {
           dismissKeyboardSafely()
           done()
         }
       }
     )
-    steps.add(waitStep("wait after writing /addemail", STEP_DELAY_MS))
+    steps.add(waitStep("wait 1s after writing /addemail", ONE_SECOND_MS))
 
     // 3. Tap send button (->) -> wait 1.5s for email dialog
     steps.add(tapStep("tap send button", 150L, SEND_ARROW))
-    steps.add(waitStep("wait for email dialog", STEP_DELAY_MS))
+    steps.add(waitStep("wait 1.5s for email dialog", STEP_PAUSE_MS))
 
-    // 4. First email box -> wait 1.5s
+    // 4. First email box -> hide keyboard -> wait 1.5s
     steps.add(
-      Step("fill first email", 150L) { done ->
+      Step("fill first email box", 150L) { done ->
         fillFieldDirectly(fieldIndex = 0, text = TARGET_EMAIL, fallbackKey = EMAIL_FIRST) {
+          dismissKeyboardSafely()
           done()
         }
       }
     )
-    steps.add(waitStep("wait after first email", STEP_DELAY_MS))
+    steps.add(waitStep("wait 1.5s after first email", STEP_PAUSE_MS))
 
-    // 5. Second email box -> wait 1.5s
+    // 5. Second email box -> hide keyboard -> wait 1.5s
     steps.add(
-      Step("fill second email", 150L) { done ->
-        fillFieldDirectly(fieldIndex = 1, text = TARGET_EMAIL, fallbackKey = EMAIL_SECOND) {
-          done()
+      Step("tap and fill second email box", 150L) { done ->
+        tapAt(point(EMAIL_SECOND)) {
+          handler.postDelayed({
+            val editables = findMinecraftEditableNodes()
+            val targetNode = if (editables.size >= 2) {
+              editables[1]
+            } else if (editables.isNotEmpty()) {
+              editables[0]
+            } else {
+              null
+            }
+            if (targetNode != null) {
+              setNodeText(targetNode, TARGET_EMAIL)
+            }
+            dismissKeyboardSafely()
+            done()
+          }, 200L)
         }
       }
     )
-    steps.add(waitStep("wait after second email", STEP_DELAY_MS))
+    steps.add(waitStep("wait 1.5s after second email", STEP_PAUSE_MS))
 
-    // 6. Final submit -> wait 1.5s -> then show large overlay on Completed
-    steps.add(tapStep("tap submit", 150L, SUBMIT_BUTTON))
-    steps.add(waitStep("wait after submit", STEP_DELAY_MS))
+    // 6. Final Submit button -> wait 1.5s
+    steps.add(tapStep("tap final submit", 150L, SUBMIT_BUTTON))
+    steps.add(waitStep("wait 1.5s after submit", STEP_PAUSE_MS))
   }
 
   private fun runNext(id: Int) {
@@ -238,12 +265,25 @@ class MinecraftAutoService : AccessibilityService() {
         performGlobalAction(GLOBAL_ACTION_BACK)
       } catch (_: Exception) {
       }
-    }, 200L)
+    }, 180L)
   }
 
   // ---------------------------------------------------------------------------
   // Minecraft-only node helpers (never touches overlay or clipboard)
   // ---------------------------------------------------------------------------
+
+  private fun collectAllText(node: AccessibilityNodeInfo): String {
+    val sb = StringBuilder()
+    val t = node.text?.toString()
+    val d = node.contentDescription?.toString()
+    if (!t.isNullOrBlank()) sb.append(t).append(' ')
+    if (!d.isNullOrBlank()) sb.append(d).append(' ')
+    for (i in 0 until node.childCount) {
+      val child = node.getChild(i) ?: continue
+      sb.append(collectAllText(child)).append(' ')
+    }
+    return sb.toString()
+  }
 
   private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
     val root = rootInActiveWindow ?: return emptyList()
@@ -353,7 +393,8 @@ class MinecraftAutoService : AccessibilityService() {
     private const val CHAT_COMMAND = "/addemail"
 
     private const val TAP_DURATION = 55L
-    private const val STEP_DELAY_MS = 1500L
+    private const val ONE_SECOND_MS = 1000L
+    private const val STEP_PAUSE_MS = 1500L
 
     const val CHAT_ICON = "chat_icon"
     const val CHAT_INPUT = "chat_input"
@@ -366,9 +407,9 @@ class MinecraftAutoService : AccessibilityService() {
       CHAT_ICON to Pair(0.50f, 0.03f),
       CHAT_INPUT to Pair(0.45f, 0.935f),
       SEND_ARROW to Pair(0.955f, 0.935f),
-      EMAIL_FIRST to Pair(0.50f, 0.29f),
-      EMAIL_SECOND to Pair(0.50f, 0.47f),
-      SUBMIT_BUTTON to Pair(0.50f, 0.62f)
+      EMAIL_FIRST to Pair(0.50f, 0.34f),
+      EMAIL_SECOND to Pair(0.50f, 0.56f),
+      SUBMIT_BUTTON to Pair(0.50f, 0.72f)
     )
 
     @Volatile
