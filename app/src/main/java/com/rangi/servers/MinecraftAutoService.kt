@@ -2,7 +2,6 @@ package com.rangi.servers
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -26,21 +25,16 @@ class MinecraftAutoService : AccessibilityService() {
   )
 
   private val handler = Handler(Looper.getMainLooper())
-  private val steps = ArrayDeque<Step>()
+  private val steps = ArrayList<Step>()
   private var runId = 0
 
   @Volatile
   var isRunning = false
     private set
 
-  /** Optional status callback, always invoked on the main thread. */
   var onStatus: ((String) -> Unit)? = null
 
   private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
-
-  // ---------------------------------------------------------------------------
-  // Lifecycle
-  // ---------------------------------------------------------------------------
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -51,22 +45,12 @@ class MinecraftAutoService : AccessibilityService() {
 
   override fun onInterrupt() {}
 
-  @SuppressLint("NewApi")
-  override fun onCreateInputMethod(): AccessibilityService.InputMethod {
-    return AccessibilityService.InputMethod(this)
-  }
-
   override fun onDestroy() {
     stop()
     if (instance === this) instance = null
     super.onDestroy()
   }
 
-  // ---------------------------------------------------------------------------
-  // Public API
-  // ---------------------------------------------------------------------------
-
-  /** Starts the full sequence. Returns false if it could not start. */
   fun start(): Boolean {
     if (isRunning) return false
     val activePackage = rootInActiveWindow?.packageName?.toString()
@@ -79,21 +63,20 @@ class MinecraftAutoService : AccessibilityService() {
     steps.clear()
     isRunning = true
 
-    steps.addLast(tapStep("open chat", 0L, CHAT_ICON))
-    steps.addLast(tapStep("focus chat input", DELAY_AFTER_TAP, CHAT_INPUT))
-    steps.addLast(typeStep("type command", DELAY_BEFORE_TYPE, CHAT_COMMAND))
-    steps.addLast(tapStep("send command", DELAY_AFTER_TYPE, SEND_ARROW))
-    steps.addLast(tapStep("focus first email field", DELAY_DIALOG_OPEN, EMAIL_FIRST))
-    steps.addLast(typeStep("type first email", DELAY_BEFORE_TYPE, TARGET_EMAIL))
-    steps.addLast(tapStep("focus second email field", DELAY_AFTER_TYPE, EMAIL_SECOND))
-    steps.addLast(typeStep("type second email", DELAY_BEFORE_TYPE, TARGET_EMAIL))
+    steps.add(tapStep("open chat", 0L, CHAT_ICON))
+    steps.add(tapStep("focus chat input", DELAY_AFTER_TAP, CHAT_INPUT))
+    steps.add(typeStep("type command", DELAY_BEFORE_TYPE, CHAT_COMMAND))
+    steps.add(tapStep("send command", DELAY_AFTER_TYPE, SEND_ARROW))
+    steps.add(tapStep("focus first email field", DELAY_DIALOG_OPEN, EMAIL_FIRST))
+    steps.add(typeStep("type first email", DELAY_BEFORE_TYPE, TARGET_EMAIL))
+    steps.add(tapStep("focus second email field", DELAY_AFTER_TYPE, EMAIL_SECOND))
+    steps.add(typeStep("type second email", DELAY_BEFORE_TYPE, TARGET_EMAIL))
 
     report("Started")
     runNext(runId)
     return true
   }
 
-  /** Cancels the running sequence immediately. */
   fun stop() {
     runId++
     handler.removeCallbacksAndMessages(null)
@@ -101,47 +84,37 @@ class MinecraftAutoService : AccessibilityService() {
     isRunning = false
   }
 
-  /** Saves a calibrated position. Values are fractions of screen size (0.0 to 1.0). */
   fun setPoint(key: String, xFraction: Float, yFraction: Float) {
     prefs.edit()
-      .putFloat("${key}_x", xFraction)
-      .putFloat("${key}_y", yFraction)
+      .putFloat(key + "_x", xFraction)
+      .putFloat(key + "_y", yFraction)
       .apply()
   }
 
-  /** Restores all default positions. */
   fun resetPoints() {
     prefs.edit().clear().apply()
   }
 
-  // ---------------------------------------------------------------------------
-  // Sequence engine
-  // ---------------------------------------------------------------------------
-
   private fun runNext(id: Int) {
     if (id != runId) return
-    val step = steps.removeFirstOrNull()
-    if (step == null) {
+    if (steps.isEmpty()) {
       isRunning = false
       report("Finished. Tap Submit manually.")
       return
     }
+    val step = steps.removeAt(0)
 
     handler.postDelayed({
       if (id != runId) return@postDelayed
       try {
         step.action { ok ->
           if (id == runId) {
-            if (ok) {
-              runNext(id)
-            } else {
-              fail("Step failed: ${step.name}")
-            }
+            if (ok) runNext(id) else fail("Step failed: " + step.name)
           }
         }
       } catch (e: Exception) {
-        Log.e(TAG, "Step crashed: ${step.name}", e)
-        if (id == runId) fail("Step crashed: ${step.name}")
+        Log.e(TAG, "Step crashed: " + step.name, e)
+        if (id == runId) fail("Step crashed: " + step.name)
       }
     }, step.delayMs)
   }
@@ -158,15 +131,13 @@ class MinecraftAutoService : AccessibilityService() {
     handler.post { onStatus?.invoke(message) }
   }
 
-  private fun tapStep(name: String, delayMs: Long, key: String) =
-    Step(name, delayMs) { done -> tapWithRetry(point(key), 2, done) }
+  private fun tapStep(name: String, delayMs: Long, key: String): Step {
+    return Step(name, delayMs) { done -> tapWithRetry(point(key), 2, done) }
+  }
 
-  private fun typeStep(name: String, delayMs: Long, text: String) =
-    Step(name, delayMs) { done -> done(typeText(text)) }
-
-  // ---------------------------------------------------------------------------
-  // Gestures
-  // ---------------------------------------------------------------------------
+  private fun typeStep(name: String, delayMs: Long, text: String): Step {
+    return Step(name, delayMs) { done -> done(typeText(text)) }
+  }
 
   private fun tapWithRetry(p: Pair<Float, Float>, attempts: Int, done: (Boolean) -> Unit) {
     tapAt(p) { ok ->
@@ -181,67 +152,54 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   private fun tapAt(p: Pair<Float, Float>, done: (Boolean) -> Unit) {
-    val (w, h) = screenSize()
-    val path = Path().apply { moveTo(w * p.first, h * p.second) }
+    val size = screenSize()
+    val path = Path()
+    path.moveTo(size.first * p.first, size.second * p.second)
     val stroke = GestureDescription.StrokeDescription(path, 0L, TAP_DURATION)
     val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
-    val dispatched = dispatchGesture(
-      gesture,
-      object : GestureResultCallback() {
-        override fun onCompleted(gestureDescription: GestureDescription?) = done(true)
-        override fun onCancelled(gestureDescription: GestureDescription?) = done(false)
-      },
-      handler
-    )
+    val callback = object : GestureResultCallback() {
+      override fun onCompleted(gestureDescription: GestureDescription?) {
+        done(true)
+      }
+
+      override fun onCancelled(gestureDescription: GestureDescription?) {
+        done(false)
+      }
+    }
+
+    val dispatched = dispatchGesture(gesture, callback, handler)
     if (!dispatched) done(false)
   }
 
   private fun screenSize(): Pair<Float, Float> {
     val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    return if (Build.VERSION.SDK_INT >= 30) {
       val bounds = wm.currentWindowMetrics.bounds
-      bounds.width().toFloat() to bounds.height().toFloat()
+      Pair(bounds.width().toFloat(), bounds.height().toFloat())
     } else {
       val m = DisplayMetrics()
       @Suppress("DEPRECATION")
       wm.defaultDisplay.getRealMetrics(m)
-      m.widthPixels.toFloat() to m.heightPixels.toFloat()
+      Pair(m.widthPixels.toFloat(), m.heightPixels.toFloat())
     }
   }
 
   private fun point(key: String): Pair<Float, Float> {
     val d = DEFAULT_POINTS.getValue(key)
-    return prefs.getFloat("${key}_x", d.first) to prefs.getFloat("${key}_y", d.second)
+    return Pair(
+      prefs.getFloat(key + "_x", d.first),
+      prefs.getFloat(key + "_y", d.second)
+    )
   }
 
-  // ---------------------------------------------------------------------------
-  // Text input: input connection, then node set text, then clipboard paste
-  // ---------------------------------------------------------------------------
-
   private fun typeText(text: String): Boolean {
-    if (commitViaInputConnection(text)) return true
-
     val node = findInputNode()
     if (node != null && setNodeText(node, text)) return true
 
     copyToClipboard(text)
     Log.w(TAG, "No usable input target. Text was copied to the clipboard.")
     return false
-  }
-
-  @SuppressLint("NewApi")
-  private fun commitViaInputConnection(text: String): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-    return try {
-      val connection = inputMethod?.currentInputConnection ?: return false
-      connection.deleteSurroundingText(MAX_CLEAR, MAX_CLEAR)
-      connection.commitText(text, 1, null)
-      true
-    } catch (e: Exception) {
-      Log.w(TAG, "Input connection failed", e)
-      false
-    }
   }
 
   private fun findInputNode(): AccessibilityNodeInfo? {
@@ -261,9 +219,8 @@ class MinecraftAutoService : AccessibilityService() {
 
   private fun setNodeText(node: AccessibilityNodeInfo, text: String): Boolean {
     node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-    val args = Bundle().apply {
-      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-    }
+    val args = Bundle()
+    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
     if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
 
     copyToClipboard(text)
@@ -275,10 +232,6 @@ class MinecraftAutoService : AccessibilityService() {
     cm.setPrimaryClip(ClipData.newPlainText("mc_auto", text))
   }
 
-  // ---------------------------------------------------------------------------
-  // Constants
-  // ---------------------------------------------------------------------------
-
   companion object {
     private const val TAG = "MCAuto"
     private const val PREFS = "mc_auto_prefs"
@@ -286,28 +239,24 @@ class MinecraftAutoService : AccessibilityService() {
     private const val TARGET_EMAIL = "ovlinaov@gmail.com"
     private const val CHAT_COMMAND = "/changemail"
 
-    // Timings in milliseconds. Do not go much lower than these values.
     private const val TAP_DURATION = 50L
     private const val DELAY_AFTER_TAP = 350L
     private const val DELAY_BEFORE_TYPE = 300L
     private const val DELAY_AFTER_TYPE = 250L
     private const val DELAY_DIALOG_OPEN = 1000L
-    private const val MAX_CLEAR = 200
 
-    // Position keys
     const val CHAT_ICON = "chat_icon"
     const val CHAT_INPUT = "chat_input"
     const val SEND_ARROW = "send_arrow"
     const val EMAIL_FIRST = "email_first"
     const val EMAIL_SECOND = "email_second"
 
-    // Default positions as fractions of screen width and height (x to y)
     private val DEFAULT_POINTS = mapOf(
-      CHAT_ICON to (0.50f to 0.045f),
-      CHAT_INPUT to (0.45f to 0.90f),
-      SEND_ARROW to (0.94f to 0.90f),
-      EMAIL_FIRST to (0.50f to 0.34f),
-      EMAIL_SECOND to (0.50f to 0.56f)
+      CHAT_ICON to Pair(0.50f, 0.045f),
+      CHAT_INPUT to Pair(0.45f, 0.90f),
+      SEND_ARROW to Pair(0.94f, 0.90f),
+      EMAIL_FIRST to Pair(0.50f, 0.34f),
+      EMAIL_SECOND to Pair(0.50f, 0.56f)
     )
 
     @Volatile
