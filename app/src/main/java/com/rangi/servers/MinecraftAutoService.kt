@@ -57,21 +57,7 @@ class MinecraftAutoService : AccessibilityService() {
   // Public API
   // ---------------------------------------------------------------------------
 
-  fun canStartInWorld(): Boolean {
-    val root = rootInActiveWindow ?: return true
-    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return false
-    val screenText = collectAllText(root).lowercase()
-    // Block on main menu / play / settings screens where chat is not available
-    val isMainMenu = screenText.contains("dressing room") ||
-      screenText.contains("marketplace") ||
-      (screenText.contains("play") && screenText.contains("settings") && !screenText.contains("chat"))
-    return !isMainMenu
-  }
-
   fun start(): Boolean {
-    if (!canStartInWorld()) {
-      return false
-    }
     if (isRunning) {
       stop()
     }
@@ -111,7 +97,7 @@ class MinecraftAutoService : AccessibilityService() {
 
   // ---------------------------------------------------------------------------
   // Ordered flow:
-  // open chat -> wait 1s -> write /addemail -> wait 1s -> tap send -> wait 1s -> email flow
+  // open chat -> wait 1s -> write /addemail -> wait 1s -> send -> wait 1s -> email 1.5s flow
   // ---------------------------------------------------------------------------
 
   private fun buildOrderedSequence() {
@@ -260,19 +246,6 @@ class MinecraftAutoService : AccessibilityService() {
   // Minecraft-only node helpers (never touches overlay fields)
   // ---------------------------------------------------------------------------
 
-  private fun collectAllText(node: AccessibilityNodeInfo): String {
-    val sb = StringBuilder()
-    val t = node.text?.toString()
-    val d = node.contentDescription?.toString()
-    if (!t.isNullOrBlank()) sb.append(t).append(' ')
-    if (!d.isNullOrBlank()) sb.append(d).append(' ')
-    for (i in 0 until node.childCount) {
-      val child = node.getChild(i) ?: continue
-      sb.append(collectAllText(child)).append(' ')
-    }
-    return sb.toString()
-  }
-
   private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
     val root = rootInActiveWindow ?: return emptyList()
     if (root.packageName?.toString() != MINECRAFT_PACKAGE) return emptyList()
@@ -392,7 +365,7 @@ class MinecraftAutoService : AccessibilityService() {
     const val SUBMIT_BUTTON = "submit_button"
 
     private val DEFAULT_POINTS = mapOf(
-      CHAT_ICON to Pair(0.50f, 0.045f),
+      CHAT_ICON to Pair(0.50f, 0.03f),
       CHAT_INPUT to Pair(0.45f, 0.935f),
       SEND_ARROW to Pair(0.955f, 0.935f),
       EMAIL_FIRST to Pair(0.50f, 0.29f),
