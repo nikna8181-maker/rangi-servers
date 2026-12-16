@@ -320,3 +320,325 @@ class OverlayService : Service() {
         setColor(Color.parseColor("#E61A1429"))
         setStroke((2f * dp).toInt(), Color.parseColor("#7C4DFF"))
       }
+    }
+
+    var initialX = 0
+    var initialY = 0
+    var initialTouchX = 0f
+    var initialTouchY = 0f
+    var moved = false
+
+    bubble.setOnTouchListener { v, event ->
+      val params = bubbleParams ?: return@setOnTouchListener false
+      val wm = windowManager ?: return@setOnTouchListener false
+      when (event.action) {
+        MotionEvent.ACTION_DOWN -> {
+          initialX = params.x
+          initialY = params.y
+          initialTouchX = event.rawX
+          initialTouchY = event.rawY
+          moved = false
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val dx = (event.rawX - initialTouchX).toInt()
+          val dy = (event.rawY - initialTouchY).toInt()
+          if (abs(dx) > 8 || abs(dy) > 8) {
+            moved = true
+          }
+          params.x = initialX + dx
+          params.y = initialY + dy
+          try {
+            if (isBubbleAdded) {
+              wm.updateViewLayout(v, params)
+            }
+          } catch (_: Exception) {
+          }
+          true
+        }
+        MotionEvent.ACTION_UP -> {
+          if (!moved) {
+            isMinimizedToBubble = false
+            hideBubble()
+            refreshFormattedText()
+            showLargeOverlay()
+          }
+          true
+        }
+        else -> false
+      }
+    }
+
+    return bubble
+  }
+
+  private fun buildLargeOverlay(dp: Float): View {
+    val rootFrame = FrameLayout(this)
+
+    val container = LinearLayout(this)
+    container.orientation = LinearLayout.VERTICAL
+    val pad = (9 * dp).toInt()
+    container.setPadding(pad, pad, pad, pad)
+    container.background = GradientDrawable().apply {
+      setColor(Color.parseColor("#E6101218"))
+      cornerRadius = 12f * dp
+      setStroke((1.5f * dp).toInt(), Color.parseColor("#7C4DFF"))
+    }
+
+    val closeBtn = TextView(this)
+    closeBtn.text = "✕"
+    closeBtn.setTextColor(Color.parseColor("#FF5555"))
+    closeBtn.textSize = 13f
+    closeBtn.typeface = Typeface.DEFAULT_BOLD
+    closeBtn.gravity = Gravity.END
+    val btnPad = (2 * dp).toInt()
+    closeBtn.setPadding(btnPad, 0, btnPad, btnPad)
+    closeBtn.setOnClickListener {
+      isMinimizedToBubble = true
+      hideLargeOverlay()
+      if (isMinecraftInForeground()) {
+        showBubble()
+      }
+    }
+    container.addView(closeBtn)
+
+    val scroll = ScrollView(this)
+    val maxWidthPx = (260 * dp).toInt()
+    val maxHeightPx = (155 * dp).toInt()
+    scroll.layoutParams = LinearLayout.LayoutParams(maxWidthPx, maxHeightPx)
+
+    val tv = TextView(this)
+    tv.textSize = 9.5f
+    tv.typeface = Typeface.MONOSPACE
+    tv.setLineSpacing(0f, 1.1f)
+    contentTextView = tv
+
+    scroll.addView(tv)
+    container.addView(scroll)
+
+    val inputBox = EditText(this)
+    inputBox.hint = "Enter code..."
+    inputBox.setHintTextColor(Color.parseColor("#8888AA"))
+    inputBox.setTextColor(Color.WHITE)
+    inputBox.textSize = 10f
+    inputBox.typeface = Typeface.MONOSPACE
+    inputBox.setBackgroundColor(Color.parseColor("#26FFFFFF"))
+    val inputPad = (5 * dp).toInt()
+    inputBox.setPadding(inputPad, inputPad, inputPad, inputPad)
+    val inputLp = LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply {
+      topMargin = (5 * dp).toInt()
+    }
+    inputBox.layoutParams = inputLp
+    inputBox.addTextChangedListener(object : TextWatcher {
+      override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+      override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+        currentInputText = s?.toString() ?: ""
+        refreshFormattedText()
+      }
+      override fun afterTextChanged(s: Editable?) {}
+    })
+    container.addView(inputBox)
+
+    val actionBtn = Button(this).apply {
+      text = "Перейти к следующему рангу"
+      textSize = 10f
+      setTextColor(Color.WHITE)
+      typeface = Typeface.DEFAULT_BOLD
+      isAllCaps = false
+      minHeight = 0
+      minimumHeight = 0
+      val lp = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        topMargin = (5 * dp).toInt()
+      }
+      layoutParams = lp
+      setPadding(0, (7 * dp).toInt(), 0, (7 * dp).toInt())
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#1D4ED8"))
+        cornerRadius = 8f * dp
+        setStroke((1.5f * dp).toInt(), Color.parseColor("#60A5FA"))
+      }
+      setOnClickListener {
+        val service = MinecraftAutoService.instance ?: return@setOnClickListener
+        if (service.isRunning) {
+          service.stop()
+          isMinimizedToBubble = false
+          hideBubble()
+          refreshFormattedText()
+          showLargeOverlay()
+          refreshNextRankButtonStyle()
+        } else {
+          isMinimizedToBubble = true
+          hideLargeOverlay()
+          showBubble()
+          refreshNextRankButtonStyle()
+          service.onStatus = { status ->
+            if (status == "Completed" || status == "Stopped") {
+              handler.postDelayed({
+                isMinimizedToBubble = false
+                hideBubble()
+                refreshFormattedText()
+                showLargeOverlay()
+                refreshNextRankButtonStyle()
+              }, 350L)
+            }
+          }
+          service.start()
+        }
+      }
+    }
+    nextRankButton = actionBtn
+    container.addView(actionBtn)
+
+    val snowOverlay = SnowOverlayView(this, dp).apply {
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+      )
+    }
+
+    rootFrame.addView(container)
+    rootFrame.addView(snowOverlay)
+
+    return rootFrame
+  }
+
+  private class SnowOverlayView(context: Context, private val dp: Float) : View(context) {
+    private data class Flake(
+      var x: Float,
+      var y: Float,
+      val radius: Float,
+      val speedY: Float,
+      val driftX: Float,
+      val alpha: Int
+    )
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.WHITE
+      style = Paint.Style.FILL
+    }
+    private val flakes = mutableListOf<Flake>()
+    private var initialized = false
+
+    private fun initFlakes(w: Int, h: Int) {
+      flakes.clear()
+      val count = 18
+      for (i in 0 until count) {
+        flakes.add(
+          Flake(
+            x = Random.nextFloat() * w.coerceAtLeast(1),
+            y = Random.nextFloat() * h.coerceAtLeast(1),
+            radius = (1.2f + Random.nextFloat() * 1.8f) * dp,
+            speedY = (0.7f + Random.nextFloat() * 1.4f) * dp,
+            driftX = (-0.35f + Random.nextFloat() * 0.7f) * dp,
+            alpha = Random.nextInt(90, 210)
+          )
+        )
+      }
+      initialized = true
+    }
+
+    override fun onDraw(canvas: Canvas) {
+      super.onDraw(canvas)
+      if (width <= 0 || height <= 0) return
+      if (!initialized) {
+        initFlakes(width, height)
+      }
+
+      for (flake in flakes) {
+        flake.y += flake.speedY
+        flake.x += flake.driftX
+        if (flake.y > height) {
+          flake.y = -flake.radius * 2
+          flake.x = Random.nextFloat() * width
+        }
+        if (flake.x < 0) flake.x = width.toFloat()
+        if (flake.x > width) flake.x = 0f
+
+        paint.alpha = flake.alpha
+        canvas.drawCircle(flake.x, flake.y, flake.radius, paint)
+      }
+
+      postInvalidateOnAnimation()
+    }
+  }
+
+  private fun formatText(raw: String): CharSequence {
+    val out = SpannableStringBuilder()
+    var color = Color.WHITE
+    var bold = false
+    var idx = 0
+
+    while (idx < raw.length) {
+      if (raw[idx] == '§' && idx + 1 < raw.length) {
+        val code = raw[idx + 1].lowercaseChar()
+        if (colors.containsKey(code)) {
+          color = colors[code] ?: Color.WHITE
+          bold = false
+        } else if (code == 'l') {
+          bold = true
+        } else if (code == 'r') {
+          color = Color.WHITE
+          bold = false
+        }
+        idx += 2
+      } else {
+        val start = out.length
+        out.append(raw[idx])
+        val end = out.length
+        out.setSpan(ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (bold) {
+          out.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        idx += 1
+      }
+    }
+    return out
+  }
+
+  private fun readPlayerNameFromPrefs(): String {
+    return getSharedPreferences("mc_prefs", Context.MODE_PRIVATE)
+      .getString("manual_player_name", "")
+      ?.trim()
+      ?: ""
+  }
+
+  private fun readSelectedRankFromPrefs(): String {
+    val prefs = getSharedPreferences("mc_prefs", Context.MODE_PRIVATE)
+    val rankIndex = prefs.getInt("manual_player_rank", -1)
+    if (rankIndex in Ranks.list.indices) {
+      return Ranks.list[rankIndex].name
+    }
+    return ""
+  }
+
+  override fun onDestroy() {
+    handler.removeCallbacks(monitorRunnable)
+    val wm = windowManager
+    val large = overlayView
+    if (wm != null && large != null && isOverlayAdded) {
+      try {
+        wm.removeView(large)
+      } catch (_: Exception) {
+      }
+    }
+    isOverlayAdded = false
+    overlayView = null
+
+    val bubble = bubbleView
+    if (wm != null && bubble != null && isBubbleAdded) {
+      try {
+        wm.removeView(bubble)
+      } catch (_: Exception) {
+      }
+    }
+    isBubbleAdded = false
+    bubbleView = null
+    super.onDestroy()
+  }
+}
