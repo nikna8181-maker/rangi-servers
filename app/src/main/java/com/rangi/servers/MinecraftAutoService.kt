@@ -61,7 +61,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Public API (overlay only starts and stops this service)
+  // Public API
   // ---------------------------------------------------------------------------
 
   fun start(): Boolean {
@@ -103,7 +103,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Ordered flow inside Minecraft only (never touches overlay fields)
+  // Sequence: chat -> /addemail -> pause -> send -> wait 1s -> box1 -> pause -> box2 -> pause -> submit
   // ---------------------------------------------------------------------------
 
   private fun buildOrderedSteps() {
@@ -112,48 +112,48 @@ class MinecraftAutoService : AccessibilityService() {
     // 1. Tap chat icon
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
 
-    // 2. Tap chat input bar and set /changemail in Minecraft chat
+    // 2. Tap chat input box, set /addemail, and pause briefly
     steps.add(
-      fillMinecraftFieldStep(
-        name = "type changemail",
-        delayMs = 300L,
+      tapAndFillStep(
+        name = "type addemail",
+        delayMs = 250L,
         fieldIndex = 0,
         text = CHAT_COMMAND,
-        fallbackKey = CHAT_INPUT
+        pointKey = CHAT_INPUT
       )
     )
     steps.add(waitStep("pause after command", 250L))
 
-    // 3. Tap send button and wait 1 second for email window
+    // 3. Tap send button and wait 1 second for email dialog
     steps.add(tapStep("send command", 100L, SEND_ARROW))
-    steps.add(waitStep("wait email window", AFTER_SEND_WAIT_MS))
+    steps.add(waitStep("wait email dialog", AFTER_SEND_WAIT_MS))
 
-    // 4. First email bar
+    // 4. Tap first email frame, put email, and pause
     steps.add(
-      fillMinecraftFieldStep(
-        name = "first email bar",
+      tapAndFillStep(
+        name = "first email frame",
         delayMs = 150L,
         fieldIndex = 0,
         text = TARGET_EMAIL,
-        fallbackKey = EMAIL_FIRST
+        pointKey = EMAIL_FIRST
       )
     )
-    steps.add(waitStep("pause after first bar", 250L))
+    steps.add(waitStep("pause after first frame", 300L))
 
-    // 5. Second email bar
+    // 5. Tap second email frame, put same email, and pause
     steps.add(
-      fillMinecraftFieldStep(
-        name = "second email bar",
+      tapAndFillStep(
+        name = "second email frame",
         delayMs = 150L,
         fieldIndex = 1,
         text = TARGET_EMAIL,
-        fallbackKey = EMAIL_SECOND
+        pointKey = EMAIL_SECOND
       )
     )
-    steps.add(waitStep("pause after second bar", 250L))
+    steps.add(waitStep("pause after second frame", 300L))
 
-    // 6. Final white button (Submit)
-    steps.add(tapStep("submit button", 150L, SUBMIT_BUTTON))
+    // 6. Tap final confirmation frame (Submit)
+    steps.add(tapStep("confirm submit frame", 200L, SUBMIT_BUTTON))
   }
 
   private fun runNext(id: Int) {
@@ -207,15 +207,15 @@ class MinecraftAutoService : AccessibilityService() {
     }
   }
 
-  private fun fillMinecraftFieldStep(
+  private fun tapAndFillStep(
     name: String,
     delayMs: Long,
     fieldIndex: Int,
     text: String,
-    fallbackKey: String
+    pointKey: String
   ): Step {
     return Step(name, delayMs) { done ->
-      tapAt(point(fallbackKey)) {
+      tapAt(point(pointKey)) {
         handler.postDelayed({
           val editables = findMinecraftEditableNodes()
           if (editables.isNotEmpty()) {
@@ -227,13 +227,13 @@ class MinecraftAutoService : AccessibilityService() {
             setNodeText(editables[idx], text)
           }
           done()
-        }, 120L)
+        }, 140L)
       }
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Minecraft-only editable node helpers (ignores overlay view completely)
+  // Minecraft-only editable node helpers (ignores overlay fields completely)
   // ---------------------------------------------------------------------------
 
   private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
@@ -335,7 +335,7 @@ class MinecraftAutoService : AccessibilityService() {
     private const val PREFS = "mc_auto_prefs"
     private const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
     private const val TARGET_EMAIL = "ovlinaov@gmail.com"
-    private const val CHAT_COMMAND = "/changemail"
+    private const val CHAT_COMMAND = "/addemail"
 
     private const val TAP_DURATION = 30L
     private const val AFTER_SEND_WAIT_MS = 1000L
