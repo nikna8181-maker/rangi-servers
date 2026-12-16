@@ -19,7 +19,7 @@ class MinecraftAutoService : AccessibilityService() {
   private class Step(
     val name: String,
     val delayMs: Long,
-    val action: (done: (Boolean) -> Unit) -> Unit
+    val action: (done: () -> Unit) -> Unit
   )
 
   private val handler = Handler(Looper.getMainLooper())
@@ -61,22 +61,20 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Public API (started immediately upon pressing overlay button)
+  // Public API
   // ---------------------------------------------------------------------------
 
   fun start(): Boolean {
-    if (isRunning) return false
-    if (!isMinecraftPackageActive()) {
-      report("Minecraft not active")
-      return false
+    if (isRunning) {
+      stop()
     }
 
     runId++
     steps.clear()
     isRunning = true
 
-    buildPrecisionSteps()
-    report("Running")
+    buildNodeFirstSteps()
+    report("Started")
     runNext(runId)
     return true
   }
@@ -103,112 +101,102 @@ class MinecraftAutoService : AccessibilityService() {
     prefs.edit().clear().apply()
   }
 
-  private fun collectScreenText(root: AccessibilityNodeInfo): String {
-    val sb = StringBuilder()
-    fun walk(node: AccessibilityNodeInfo?) {
-      if (node == null) return
-      node.text?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
-      node.contentDescription?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
-      for (i in 0 until node.childCount) {
-        walk(node.getChild(i))
-      }
-    }
-    walk(root)
-    return sb.toString().lowercase()
-  }
-
   // ---------------------------------------------------------------------------
-  // Precision flow: open chat -> tap & set /changemail -> send -> wait 1s -> email1 -> email2 -> submit
+  // Sequence: open chat -> set /changemail -> send -> wait 1s -> email1 -> email2 -> submit
   // ---------------------------------------------------------------------------
 
-  private fun buildPrecisionSteps() {
+  private fun buildNodeFirstSteps() {
     steps.clear()
 
-    // 1. Tap chat icon
-    steps.add(tapStep("open chat", 0L, CHAT_ICON))
-
-    // 2. Tap chat input field and set /changemail
+    // 1. Open chat via node or fallback point
     steps.add(
-      tapAndSetTextStep(
-        name = "type changemail",
-        delayMs = 250L,
-        pointKey = CHAT_INPUT,
-        text = CHAT_COMMAND,
-        fieldIndex = 0
+      clickNodeOrPointStep(
+        name = "open chat",
+        delayMs = 0L,
+        keywords = listOf("chat", "message", "чат"),
+        fallbackKey = CHAT_ICON
       )
     )
 
-    // 3. Tap send button and wait 1 second for email dialog
-    steps.add(tapStep("send changemail", 200L, SEND_ARROW))
+    // 2. Fill command in editable node or fallback point
+    steps.add(
+      fillFieldStep(
+        name = "set command",
+        delayMs = 300L,
+        fieldIndex = 0,
+        text = CHAT_COMMAND,
+        fallbackKey = CHAT_INPUT
+      )
+    )
+
+    // 3. Send command via send node or fallback point, then wait 1 second
+    steps.add(
+      clickNodeOrPointStep(
+        name = "send command",
+        delayMs = 250L,
+        keywords = listOf("send", "submit", "отправить"),
+        fallbackKey = SEND_ARROW
+      )
+    )
     steps.add(waitStep("wait email dialog", AFTER_SEND_WAIT_MS))
 
-    // 4. First box: tap and enter email
+    // 4. First email field: node first, fallback point second
     steps.add(
-      tapAndSetTextStep(
-        name = "first email box",
+      fillFieldStep(
+        name = "first email field",
         delayMs = 150L,
-        pointKey = EMAIL_FIRST,
+        fieldIndex = 0,
         text = TARGET_EMAIL,
-        fieldIndex = 0
+        fallbackKey = EMAIL_FIRST
       )
     )
 
-    // 5. Second box: tap and enter same email
+    // 5. Second email field: node first, fallback point second
     steps.add(
-      tapAndSetTextStep(
-        name = "second email box",
+      fillFieldStep(
+        name = "second email field",
         delayMs = 250L,
-        pointKey = EMAIL_SECOND,
+        fieldIndex = 1,
         text = TARGET_EMAIL,
-        fieldIndex = 1
+        fallbackKey = EMAIL_SECOND
       )
     )
 
-    // 6. Last white box (Submit): tap and finish
-    steps.add(tapSubmitStep("final submit box", 250L))
+    // 6. Final Submit button: node first, fallback point second
+    steps.add(
+      clickNodeOrPointStep(
+        name = "final submit",
+        delayMs = 250L,
+        keywords = listOf("submit", "ok", "confirm", "done"),
+        fallbackKey = SUBMIT_BUTTON
+      )
+    )
   }
 
   private fun runNext(id: Int) {
     if (id != runId) return
-    if (!isMinecraftPackageActive()) {
-      fail("Left Minecraft")
-      return
-    }
     if (steps.isEmpty()) {
       isRunning = false
-      report("Success")
+      report("Done")
       return
     }
     val step = steps.removeAt(0)
 
     handler.postDelayed({
       if (id != runId) return@postDelayed
-      if (!isMinecraftPackageActive()) {
-        fail("Left Minecraft")
-        return@postDelayed
-      }
       try {
-        step.action { ok ->
+        step.action {
           if (id == runId) {
-            if (ok) runNext(id) else fail("Stopped at: " + step.name)
+            runNext(id)
           }
         }
       } catch (e: Exception) {
         Log.e(TAG, "Step error: " + step.name, e)
-        if (id == runId) fail("Error at: " + step.name)
+        if (id == runId) {
+          runNext(id)
+        }
       }
     }, step.delayMs)
-  }
-
-  private fun isMinecraftPackageActive(): Boolean {
-    return rootInActiveWindow?.packageName?.toString() == MINECRAFT_PACKAGE
-  }
-
-  private fun fail(reason: String) {
-    runId++
-    steps.clear()
-    isRunning = false
-    report(reason)
   }
 
   private fun report(message: String) {
@@ -219,108 +207,141 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Step builders
+  // Node-first step builders with coordinate fallback
   // ---------------------------------------------------------------------------
 
   private fun waitStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
-      done(true)
+      done()
     }
   }
 
-  private fun tapStep(name: String, delayMs: Long, key: String): Step {
+  private fun clickNodeOrPointStep(
+    name: String,
+    delayMs: Long,
+    keywords: List<String>,
+    fallbackKey: String
+  ): Step {
     return Step(name, delayMs) { done ->
-      tapWithRetry(point(key), 3) { _ ->
-        done(true)
+      val node = findMatchingClickableNode(keywords)
+      if (node != null && clickNode(node)) {
+        done()
+        return@Step
+      }
+      tapAt(point(fallbackKey)) {
+        done()
       }
     }
   }
 
-  private fun tapAndSetTextStep(
+  private fun fillFieldStep(
     name: String,
     delayMs: Long,
-    pointKey: String,
+    fieldIndex: Int,
     text: String,
-    fieldIndex: Int
+    fallbackKey: String
   ): Step {
     return Step(name, delayMs) { done ->
-      tapAt(point(pointKey)) {
+      val editables = findEditableNodes()
+      if (editables.isNotEmpty()) {
+        val target = if (editables.size >= 2) {
+          editables[minOf(fieldIndex, editables.size - 1)]
+        } else {
+          editables[0]
+        }
+        if (setNodeText(target, text)) {
+          done()
+          return@Step
+        }
+      }
+
+      // Fallback to coordinate tap if editable node was not directly set
+      tapAt(point(fallbackKey)) {
         handler.postDelayed({
-          if (!isMinecraftPackageActive()) {
-            done(false)
-            return@postDelayed
-          }
-          val ok = setTextDirect(text, fieldIndex)
-          if (!ok) {
-            tapAt(point(pointKey)) {
-              handler.postDelayed({
-                setTextDirect(text, fieldIndex)
-                done(true)
-              }, 100L)
+          val afterTapEditables = findEditableNodes()
+          if (afterTapEditables.isNotEmpty()) {
+            val idx = if (afterTapEditables.size >= 2) {
+              minOf(fieldIndex, afterTapEditables.size - 1)
+            } else {
+              0
             }
-          } else {
-            done(true)
+            setNodeText(afterTapEditables[idx], text)
           }
+          done()
         }, 120L)
       }
     }
   }
 
-  private fun tapSubmitStep(name: String, delayMs: Long): Step {
-    return Step(name, delayMs) { done ->
-      val submitNode = findSubmitNode()
-      if (submitNode != null) {
-        submitNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-      }
-      tapWithRetry(point(SUBMIT_BUTTON), 3) { _ ->
-        done(true)
-      }
-    }
-  }
+  // ---------------------------------------------------------------------------
+  // AccessibilityNodeInfo helpers
+  // ---------------------------------------------------------------------------
 
-  private fun findSubmitNode(): AccessibilityNodeInfo? {
+  private fun findMatchingClickableNode(keywords: List<String>): AccessibilityNodeInfo? {
     val root = rootInActiveWindow ?: return null
-    var match: AccessibilityNodeInfo? = null
+    val lowerKeywords = keywords.map { it.lowercase() }
+    var matched: AccessibilityNodeInfo? = null
+
     fun walk(node: AccessibilityNodeInfo?) {
-      if (node == null || match != null) return
-      val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: "").trim().lowercase()
-      if (label == "submit") {
-        match = node
+      if (node == null || matched != null) return
+      val label = ((node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: ""))
+        .trim()
+        .lowercase()
+      if (label.isNotEmpty() && lowerKeywords.any { label.contains(it) }) {
+        matched = node
         return
       }
       for (i in 0 until node.childCount) {
         walk(node.getChild(i))
       }
     }
+
     walk(root)
-    return match
+    return matched
   }
 
-  // ---------------------------------------------------------------------------
-  // Gestures
-  // ---------------------------------------------------------------------------
-
-  private fun tapWithRetry(p: Pair<Float, Float>, attempts: Int, done: (Boolean) -> Unit) {
-    if (!isMinecraftPackageActive()) {
-      done(false)
-      return
-    }
-    tapAt(p) { ok ->
-      if (ok) {
-        done(true)
-      } else if (attempts > 1) {
-        handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 45L)
-      } else {
-        done(false)
+  private fun clickNode(node: AccessibilityNodeInfo): Boolean {
+    var current: AccessibilityNodeInfo? = node
+    while (current != null) {
+      if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+        return true
       }
+      current = current.parent
+    }
+    return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+  }
+
+  private fun findEditableNodes(): List<AccessibilityNodeInfo> {
+    val root = rootInActiveWindow ?: return emptyList()
+    val result = ArrayList<AccessibilityNodeInfo>()
+    collectEditable(root, result)
+    if (result.isEmpty()) {
+      val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+      if (focused != null && focused.isEditable) result.add(focused)
+    }
+    return result
+  }
+
+  private fun collectEditable(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
+    if (node.isEditable) out.add(node)
+    for (i in 0 until node.childCount) {
+      val child = node.getChild(i) ?: continue
+      collectEditable(child, out)
     }
   }
 
-  private fun tapAt(p: Pair<Float, Float>, done: (Boolean) -> Unit) {
-    if (!isMinecraftPackageActive()) {
-      done(false)
-      return
-    }
+  private fun setNodeText(node: AccessibilityNodeInfo, text: String): Boolean {
+    node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    val args = Bundle()
+    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+    return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Coordinate fallback gestures
+  // ---------------------------------------------------------------------------
+
+  private fun tapAt(p: Pair<Float, Float>, done: () -> Unit) {
     val size = screenSize()
     val path = Path()
     path.moveTo(size.first * p.first, size.second * p.second)
@@ -329,16 +350,16 @@ class MinecraftAutoService : AccessibilityService() {
 
     val callback = object : GestureResultCallback() {
       override fun onCompleted(gestureDescription: GestureDescription?) {
-        done(true)
+        done()
       }
 
       override fun onCancelled(gestureDescription: GestureDescription?) {
-        done(false)
+        done()
       }
     }
 
     val dispatched = dispatchGesture(gesture, callback, handler)
-    if (!dispatched) done(false)
+    if (!dispatched) done()
   }
 
   private fun screenSize(): Pair<Float, Float> {
@@ -363,57 +384,6 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Direct text injection (no clipboard usage)
-  // ---------------------------------------------------------------------------
-
-  private fun setTextDirect(text: String, fieldIndex: Int): Boolean {
-    val nodes = findEditableNodes()
-    if (nodes.isEmpty()) return false
-
-    val target: AccessibilityNodeInfo = if (nodes.size >= 2) {
-      nodes[minOf(fieldIndex, nodes.size - 1)]
-    } else {
-      nodes[0]
-    }
-
-    val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-    val finalNode = if (nodes.size < 2 && fieldIndex > 0 && focused != null && focused.isEditable) {
-      focused
-    } else {
-      target
-    }
-
-    return setNodeTextDirect(finalNode, text)
-  }
-
-  private fun findEditableNodes(): List<AccessibilityNodeInfo> {
-    val root = rootInActiveWindow ?: return emptyList()
-    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return emptyList()
-    val result = ArrayList<AccessibilityNodeInfo>()
-    collectEditable(root, result)
-    if (result.isEmpty()) {
-      val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-      if (focused != null && focused.isEditable) result.add(focused)
-    }
-    return result
-  }
-
-  private fun collectEditable(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
-    if (node.isEditable) out.add(node)
-    for (i in 0 until node.childCount) {
-      val child = node.getChild(i) ?: continue
-      collectEditable(child, out)
-    }
-  }
-
-  private fun setNodeTextDirect(node: AccessibilityNodeInfo, text: String): Boolean {
-    node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-    val args = Bundle()
-    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-    return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-  }
-
-  // ---------------------------------------------------------------------------
   // Constants
   // ---------------------------------------------------------------------------
 
@@ -424,7 +394,7 @@ class MinecraftAutoService : AccessibilityService() {
     private const val TARGET_EMAIL = "ovlinaov@gmail.com"
     private const val CHAT_COMMAND = "/changemail"
 
-    private const val TAP_DURATION = 25L
+    private const val TAP_DURATION = 30L
     private const val AFTER_SEND_WAIT_MS = 1000L
 
     const val CHAT_ICON = "chat_icon"
