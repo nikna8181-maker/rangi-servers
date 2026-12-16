@@ -45,7 +45,6 @@ class MinecraftAutoService : AccessibilityService() {
     val activePkg = rootInActiveWindow?.packageName?.toString()
     val currentPkg = activePkg ?: eventPkg
 
-    // Stop active sequence if user leaves Minecraft
     if (currentPkg != MINECRAFT_PACKAGE && isRunning) {
       stop()
     }
@@ -62,7 +61,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Public API (triggered manually by overlay button)
+  // Public API (started immediately upon pressing overlay button)
   // ---------------------------------------------------------------------------
 
   fun start(): Boolean {
@@ -76,8 +75,8 @@ class MinecraftAutoService : AccessibilityService() {
     steps.clear()
     isRunning = true
 
-    buildSingleRunSteps()
-    report("Started")
+    buildPrecisionSteps()
+    report("Running")
     runNext(runId)
     return true
   }
@@ -104,20 +103,34 @@ class MinecraftAutoService : AccessibilityService() {
     prefs.edit().clear().apply()
   }
 
+  private fun collectScreenText(root: AccessibilityNodeInfo): String {
+    val sb = StringBuilder()
+    fun walk(node: AccessibilityNodeInfo?) {
+      if (node == null) return
+      node.text?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
+      node.contentDescription?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
+      for (i in 0 until node.childCount) {
+        walk(node.getChild(i))
+      }
+    }
+    walk(root)
+    return sb.toString().lowercase()
+  }
+
   // ---------------------------------------------------------------------------
-  // Single-run sequence: chat -> /changemail -> send -> email1 -> email2 -> submit
+  // Precision flow: open chat -> tap & set /changemail -> send -> wait 1s -> email1 -> email2 -> submit
   // ---------------------------------------------------------------------------
 
-  private fun buildSingleRunSteps() {
+  private fun buildPrecisionSteps() {
     steps.clear()
 
-    // 1. Open chat
+    // 1. Tap chat icon
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
 
-    // 2. Set /changemail directly
+    // 2. Tap chat input field and set /changemail
     steps.add(
-      setTextStep(
-        name = "set command",
+      tapAndSetTextStep(
+        name = "type changemail",
         delayMs = 250L,
         pointKey = CHAT_INPUT,
         text = CHAT_COMMAND,
@@ -125,13 +138,13 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 3. Tap send and wait 1 second for email dialog
-    steps.add(tapStep("send command", 200L, SEND_ARROW))
+    // 3. Tap send button and wait 1 second for email dialog
+    steps.add(tapStep("send changemail", 200L, SEND_ARROW))
     steps.add(waitStep("wait email dialog", AFTER_SEND_WAIT_MS))
 
-    // 4. First email box
+    // 4. First box: tap and enter email
     steps.add(
-      setTextStep(
+      tapAndSetTextStep(
         name = "first email box",
         delayMs = 150L,
         pointKey = EMAIL_FIRST,
@@ -140,9 +153,9 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 5. Second email box automatically after first finishes
+    // 5. Second box: tap and enter same email
     steps.add(
-      setTextStep(
+      tapAndSetTextStep(
         name = "second email box",
         delayMs = 250L,
         pointKey = EMAIL_SECOND,
@@ -151,8 +164,8 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 6. Final white button (Submit) and stop here
-    steps.add(tapSubmitStep("final submit button", 250L))
+    // 6. Last white box (Submit): tap and finish
+    steps.add(tapSubmitStep("final submit box", 250L))
   }
 
   private fun runNext(id: Int) {
@@ -163,7 +176,7 @@ class MinecraftAutoService : AccessibilityService() {
     }
     if (steps.isEmpty()) {
       isRunning = false
-      report("Done")
+      report("Success")
       return
     }
     val step = steps.removeAt(0)
@@ -217,13 +230,13 @@ class MinecraftAutoService : AccessibilityService() {
 
   private fun tapStep(name: String, delayMs: Long, key: String): Step {
     return Step(name, delayMs) { done ->
-      tapWithRetry(point(key), 2) { _ ->
+      tapWithRetry(point(key), 3) { _ ->
         done(true)
       }
     }
   }
 
-  private fun setTextStep(
+  private fun tapAndSetTextStep(
     name: String,
     delayMs: Long,
     pointKey: String,
@@ -231,20 +244,24 @@ class MinecraftAutoService : AccessibilityService() {
     fieldIndex: Int
   ): Step {
     return Step(name, delayMs) { done ->
-      val applied = setTextDirect(text, fieldIndex)
-      if (applied) {
-        done(true)
-      } else {
-        tapAt(point(pointKey)) {
-          handler.postDelayed({
-            if (!isMinecraftPackageActive()) {
-              done(false)
-              return@postDelayed
+      tapAt(point(pointKey)) {
+        handler.postDelayed({
+          if (!isMinecraftPackageActive()) {
+            done(false)
+            return@postDelayed
+          }
+          val ok = setTextDirect(text, fieldIndex)
+          if (!ok) {
+            tapAt(point(pointKey)) {
+              handler.postDelayed({
+                setTextDirect(text, fieldIndex)
+                done(true)
+              }, 100L)
             }
-            setTextDirect(text, fieldIndex)
+          } else {
             done(true)
-          }, 120L)
-        }
+          }
+        }, 120L)
       }
     }
   }
@@ -255,7 +272,7 @@ class MinecraftAutoService : AccessibilityService() {
       if (submitNode != null) {
         submitNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
       }
-      tapWithRetry(point(SUBMIT_BUTTON), 2) { _ ->
+      tapWithRetry(point(SUBMIT_BUTTON), 3) { _ ->
         done(true)
       }
     }
