@@ -7,28 +7,28 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.TextView
 
-// One rank: the text shown and its color
+// Single rank entry with its display label and color
 data class Rank(val name: String, val color: Int)
 
 object Ranks {
-    // Change any color code here to change that rank color
+    // Rank list ordered with requested colors
     val list = listOf(
-        Rank("[Вип]", Color.parseColor("#55FF55")),
-        Rank("[Премиум]", Color.parseColor("#FF7EB6")),
-        Rank("[Креатив]", Color.parseColor("#3D7BFF")),
-        Rank("[Модератор]", Color.parseColor("#00C8FF")),
-        Rank("[Админ]", Color.parseColor("#FF9800")),
-        Rank("[Оператор]", Color.parseColor("#D64550")),
-        Rank("[OP]", Color.parseColor("#FF1111")),
-        Rank("[Господин]", Color.parseColor("#E040FB")),
-        Rank("[Создатель]", Color.parseColor("#7FB3D5")),
-        Rank("[Владелец]", Color.parseColor("#0B7A2E")),
-        Rank("[Властелин]", Color.parseColor("#E53935")),
-        Rank("[Спонсор]", Color.parseColor("#1F4FFF"))
+        Rank("[Вип]", Color.parseColor("#55FF55")),        // Green
+        Rank("[Премиум]", Color.parseColor("#FF7EB6")),    // Pink
+        Rank("[Креатив]", Color.parseColor("#2979FF")),    // Blue
+        Rank("[Модератор]", Color.parseColor("#00B0FF")),  // Bright blue
+        Rank("[Админ]", Color.parseColor("#FF9800")),      // Orange
+        Rank("[Оператор]", Color.parseColor("#C85A64")),   // Cool red
+        Rank("[OP]", Color.parseColor("#FF0000")),         // Bright red
+        Rank("[Господин]", Color.parseColor("#FF69B4")),   // Pink
+        Rank("[Создатель]", Color.parseColor("#6BA4D9")),  // Cool blue
+        Rank("[Владелец]", Color.parseColor("#0A5C24")),   // Dark green
+        Rank("[Властелин]", Color.parseColor("#E53935")),  // Red
+        Rank("[Спонсор]", Color.parseColor("#1E6BFF"))    // Blue
     )
 }
 
-// Shows each rank in its own color inside the dropdown
+// Adapter rendering each rank with its assigned color in the dropdown
 class RankAdapter(context: Context) :
     ArrayAdapter<Rank>(context, android.R.layout.simple_spinner_item, Ranks.list) {
 
