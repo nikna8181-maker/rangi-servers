@@ -48,6 +48,7 @@ class OverlayService : Service() {
   private var isBubbleAdded = false
 
   private var isMinimizedToBubble = false
+  private var lockBubbleOnlyDuringRun = false
   private var detectedPlayerName: String = ""
   private var selectedRank: String = ""
   private var currentInputText: String = ""
@@ -87,8 +88,11 @@ class OverlayService : Service() {
       if (onMinecraft) {
         refreshFormattedText()
         refreshNextRankButtonStyle()
-        val autoRunning = MinecraftAutoService.instance?.isRunning == true
-        if (isMinimizedToBubble || autoRunning) {
+        val keepAsBubbleOnly = isMinimizedToBubble ||
+          lockBubbleOnlyDuringRun ||
+          (MinecraftAutoService.instance?.isRunning == true)
+
+        if (keepAsBubbleOnly) {
           hideLargeOverlay()
           showBubble()
         } else {
@@ -99,7 +103,7 @@ class OverlayService : Service() {
         hideLargeOverlay()
         hideBubble()
       }
-      handler.postDelayed(this, 450L)
+      handler.postDelayed(this, 400L)
     }
   }
 
@@ -181,6 +185,7 @@ class OverlayService : Service() {
   }
 
   private fun showLargeOverlay() {
+    if (lockBubbleOnlyDuringRun) return
     val wm = windowManager ?: return
     val view = overlayView ?: return
     val params = overlayParams ?: return
@@ -227,7 +232,7 @@ class OverlayService : Service() {
   private fun refreshNextRankButtonStyle() {
     val btn = nextRankButton ?: return
     val dp = resources.displayMetrics.density
-    val active = MinecraftAutoService.instance?.isRunning == true
+    val active = (MinecraftAutoService.instance?.isRunning == true) || lockBubbleOnlyDuringRun
     btn.background = GradientDrawable().apply {
       setColor(if (active) Color.parseColor("#16A34A") else Color.parseColor("#1D4ED8"))
       cornerRadius = 8f * dp
@@ -357,7 +362,7 @@ class OverlayService : Service() {
           true
         }
         MotionEvent.ACTION_UP -> {
-          if (!moved) {
+          if (!moved && !lockBubbleOnlyDuringRun && MinecraftAutoService.instance?.isRunning != true) {
             isMinimizedToBubble = false
             hideBubble()
             refreshFormattedText()
@@ -467,27 +472,31 @@ class OverlayService : Service() {
         val service = MinecraftAutoService.instance ?: return@setOnClickListener
         if (service.isRunning) {
           service.stop()
+          lockBubbleOnlyDuringRun = false
           isMinimizedToBubble = false
           hideBubble()
           refreshFormattedText()
           showLargeOverlay()
           refreshNextRankButtonStyle()
         } else {
+          lockBubbleOnlyDuringRun = true
           isMinimizedToBubble = true
           hideLargeOverlay()
           showBubble()
           refreshNextRankButtonStyle()
+
           service.onStatus = { status ->
             if (status == "Completed" || status == "Stopped") {
               handler.postDelayed({
                 if (MinecraftAutoService.instance?.isRunning != true) {
+                  lockBubbleOnlyDuringRun = false
                   isMinimizedToBubble = false
                   hideBubble()
                   refreshFormattedText()
                   showLargeOverlay()
                   refreshNextRankButtonStyle()
                 }
-              }, 400L)
+              }, 200L)
             }
           }
           service.start()
@@ -620,6 +629,7 @@ class OverlayService : Service() {
   }
 
   override fun onDestroy() {
+    lockBubbleOnlyDuringRun = false
     handler.removeCallbacks(monitorRunnable)
     val wm = windowManager
     val large = overlayView
