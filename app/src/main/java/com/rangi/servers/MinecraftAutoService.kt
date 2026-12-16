@@ -57,7 +57,25 @@ class MinecraftAutoService : AccessibilityService() {
   // Public API
   // ---------------------------------------------------------------------------
 
+  fun isInServerOrWorld(): Boolean {
+    val root = rootInActiveWindow ?: return false
+    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return false
+    val text = collectAllText(root).lowercase()
+
+    // Explicitly reject Minecraft home / main menu screens
+    val looksLikeMainMenu =
+      text.contains("dressing room") ||
+      text.contains("marketplace") ||
+      text.contains("achievements") ||
+      (text.contains("play") && text.contains("settings") && !text.contains("chat"))
+
+    return !looksLikeMainMenu
+  }
+
   fun start(): Boolean {
+    if (!isInServerOrWorld()) {
+      return false
+    }
     if (isRunning) {
       stop()
     }
@@ -81,7 +99,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   fun resetEmailLock() {
-    // Kept for compatibility
+    // Kept for compatibility; clipboard is never used
   }
 
   fun setPoint(key: String, xFraction: Float, yFraction: Float) {
@@ -96,8 +114,8 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Ordered flow:
-  // open chat -> wait 1s -> write /addemail -> wait 1s -> send -> wait 1s -> email 1.5s flow
+  // Ordered flow without clipboard & without keyboard blocking send:
+  // open chat -> wait 1s -> set /addemail -> hide keyboard -> wait 1s -> send -> wait 1s -> email flow
   // ---------------------------------------------------------------------------
 
   private fun buildOrderedSequence() {
@@ -107,42 +125,37 @@ class MinecraftAutoService : AccessibilityService() {
     steps.add(tapStep("open chat", 100L, CHAT_ICON))
     steps.add(waitStep("wait 1s after opening chat", ONE_SECOND_MS))
 
-    // 2. Write /addemail -> wait 1s
+    // 2. Write /addemail directly (no clipboard) & dismiss keyboard so send button is clear -> wait 1s
     steps.add(
-      smartTapAndFillStep(
-        name = "write /addemail",
-        delayMs = 120L,
-        fieldIndex = 0,
-        text = CHAT_COMMAND,
-        pointKey = CHAT_INPUT
-      )
+      Step("set /addemail without keyboard", 120L) { done ->
+        fillFieldDirectly(fieldIndex = 0, text = CHAT_COMMAND, fallbackKey = CHAT_INPUT) {
+          dismissKeyboardSafely()
+          done()
+        }
+      }
     )
     steps.add(waitStep("wait 1s after writing /addemail", ONE_SECOND_MS))
 
-    // 3. Tap send button (->) -> wait 1s for Set email dialog to appear
+    // 3. Tap send button (->) -> wait 1s for email dialog
     steps.add(tapStep("tap send button", 150L, SEND_ARROW))
     steps.add(waitStep("wait 1s for email dialog", ONE_SECOND_MS))
 
     // 4. Email dialog flow (1.5s intervals)
     steps.add(
-      smartTapAndFillStep(
-        name = "fill first email",
-        delayMs = 150L,
-        fieldIndex = 0,
-        text = TARGET_EMAIL,
-        pointKey = EMAIL_FIRST
-      )
+      Step("fill first email", 150L) { done ->
+        fillFieldDirectly(fieldIndex = 0, text = TARGET_EMAIL, fallbackKey = EMAIL_FIRST) {
+          done()
+        }
+      }
     )
     steps.add(waitStep("wait 1.5s after first email", EMAIL_STEP_MS))
 
     steps.add(
-      smartTapAndFillStep(
-        name = "fill second email",
-        delayMs = 150L,
-        fieldIndex = 1,
-        text = TARGET_EMAIL,
-        pointKey = EMAIL_SECOND
-      )
+      Step("fill second email", 150L) { done ->
+        fillFieldDirectly(fieldIndex = 1, text = TARGET_EMAIL, fallbackKey = EMAIL_SECOND) {
+          done()
+        }
+      }
     )
     steps.add(waitStep("wait 1.5s after second email", EMAIL_STEP_MS))
 
@@ -184,7 +197,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Step builders
+  // Step helpers
   // ---------------------------------------------------------------------------
 
   private fun waitStep(name: String, delayMs: Long): Step {
@@ -201,50 +214,62 @@ class MinecraftAutoService : AccessibilityService() {
     }
   }
 
-  private fun smartTapAndFillStep(
-    name: String,
-    delayMs: Long,
+  private fun fillFieldDirectly(
     fieldIndex: Int,
     text: String,
-    pointKey: String
-  ): Step {
-    return Step(name, delayMs) { done ->
-      tapAt(point(pointKey)) {
-        attemptFill(fieldIndex, text, remainingRetries = 2, done = done)
+    fallbackKey: String,
+    done: () -> Unit
+  ) {
+    val editables = findMinecraftEditableNodes()
+    if (editables.isNotEmpty()) {
+      val idx = if (editables.size >= 2) {
+        minOf(fieldIndex, editables.size - 1)
+      } else {
+        0
       }
+      val ok = setNodeText(editables[idx], text)
+      if (ok) {
+        handler.postDelayed({ done() }, 150L)
+        return
+      }
+    }
+    tapAt(point(fallbackKey)) {
+      handler.postDelayed({
+        val retryNodes = findMinecraftEditableNodes()
+        if (retryNodes.isNotEmpty()) {
+          val idx = minOf(fieldIndex, retryNodes.size - 1)
+          setNodeText(retryNodes[idx], text)
+        }
+        done()
+      }, 180L)
     }
   }
 
-  private fun attemptFill(
-    fieldIndex: Int,
-    text: String,
-    remainingRetries: Int,
-    done: () -> Unit
-  ) {
+  private fun dismissKeyboardSafely() {
     handler.postDelayed({
-      val editables = findMinecraftEditableNodes()
-      val filled = if (editables.isNotEmpty()) {
-        val idx = if (editables.size >= 2) {
-          minOf(fieldIndex, editables.size - 1)
-        } else {
-          0
-        }
-        setNodeText(editables[idx], text)
-      } else {
-        false
-      }
-
-      if (!filled && remainingRetries > 0) {
-        attemptFill(fieldIndex, text, remainingRetries - 1, done)
-      } else {
-        done()
+      try {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+      } catch (_: Exception) {
       }
     }, 180L)
   }
 
   // ---------------------------------------------------------------------------
-  // Minecraft-only node helpers (never touches overlay fields)
+  // Minecraft-only node helpers (never touches overlay or clipboard)
   // ---------------------------------------------------------------------------
+
+  private fun collectAllText(node: AccessibilityNodeInfo): String {
+    val sb = StringBuilder()
+    val t = node.text?.toString()
+    val d = node.contentDescription?.toString()
+    if (!t.isNullOrBlank()) sb.append(t).append(' ')
+    if (!d.isNullOrBlank()) sb.append(d).append(' ')
+    for (i in 0 until node.childCount) {
+      val child = node.getChild(i) ?: continue
+      sb.append(collectAllText(child)).append(' ')
+    }
+    return sb.toString()
+  }
 
   private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
     val root = rootInActiveWindow ?: return emptyList()
