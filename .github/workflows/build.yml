@@ -15,7 +15,12 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v3
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew && ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug
