@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
@@ -26,7 +25,6 @@ class MinecraftAutoService : AccessibilityService() {
   private val handler = Handler(Looper.getMainLooper())
   private val steps = ArrayList<Step>()
   private var runId = 0
-  private var lastCycleStartMs = 0L
 
   @Volatile
   var isRunning = false
@@ -36,48 +34,20 @@ class MinecraftAutoService : AccessibilityService() {
 
   private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
 
-  private val loopWatcher = object : Runnable {
-    override fun run() {
-      if (isInServerOrWorld()) {
-        if (!isRunning) {
-          val now = SystemClock.uptimeMillis()
-          if (now - lastCycleStartMs >= CYCLE_RESTART_GAP_MS) {
-            start()
-          }
-        }
-      } else if (isRunning) {
-        stop()
-      }
-      handler.postDelayed(this, WATCH_INTERVAL_MS)
-    }
-  }
-
   override fun onServiceConnected() {
     super.onServiceConnected()
     instance = this
-    handler.removeCallbacks(loopWatcher)
-    handler.post(loopWatcher)
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null) return
-
     val eventPkg = event.packageName?.toString()
     val activePkg = rootInActiveWindow?.packageName?.toString()
     val currentPkg = activePkg ?: eventPkg
 
-    if (currentPkg != MINECRAFT_PACKAGE) {
-      if (isRunning) {
-        stop()
-      }
-      return
-    }
-
-    if (!isRunning && isInServerOrWorld()) {
-      val now = SystemClock.uptimeMillis()
-      if (now - lastCycleStartMs >= CYCLE_RESTART_GAP_MS) {
-        start()
-      }
+    // Stop active sequence if user leaves Minecraft
+    if (currentPkg != MINECRAFT_PACKAGE && isRunning) {
+      stop()
     }
   }
 
@@ -87,29 +57,27 @@ class MinecraftAutoService : AccessibilityService() {
 
   override fun onDestroy() {
     stop()
-    handler.removeCallbacks(loopWatcher)
     if (instance === this) instance = null
     super.onDestroy()
   }
 
   // ---------------------------------------------------------------------------
-  // Public API
+  // Public API (triggered manually by overlay button)
   // ---------------------------------------------------------------------------
 
   fun start(): Boolean {
     if (isRunning) return false
-    if (!isInServerOrWorld()) {
-      report("Waiting for server entry")
+    if (!isMinecraftPackageActive()) {
+      report("Minecraft not active")
       return false
     }
 
     runId++
-    lastCycleStartMs = SystemClock.uptimeMillis()
     steps.clear()
     isRunning = true
 
-    buildContinuousServerSteps()
-    report("Running in server")
+    buildSingleRunSteps()
+    report("Started")
     runNext(runId)
     return true
   }
@@ -119,13 +87,10 @@ class MinecraftAutoService : AccessibilityService() {
     handler.removeCallbacksAndMessages(null)
     steps.clear()
     isRunning = false
-    if (instance === this) {
-      handler.postDelayed(loopWatcher, WATCH_INTERVAL_MS)
-    }
   }
 
   fun resetEmailLock() {
-    lastCycleStartMs = 0L
+    // Kept for compatibility
   }
 
   fun setPoint(key: String, xFraction: Float, yFraction: Float) {
@@ -137,24 +102,6 @@ class MinecraftAutoService : AccessibilityService() {
 
   fun resetPoints() {
     prefs.edit().clear().apply()
-  }
-
-  // ---------------------------------------------------------------------------
-  // Server / world gameplay detection
-  // ---------------------------------------------------------------------------
-
-  private fun isInServerOrWorld(): Boolean {
-    val root = rootInActiveWindow ?: return false
-    val pkg = root.packageName?.toString() ?: return false
-    if (pkg != MINECRAFT_PACKAGE) return false
-
-    val summary = collectScreenText(root)
-    val excludedMenus = listOf(
-      "settings", "talkback", "accessibility", "play", "marketplace",
-      "dressing room", "profile", "achievements", "resume game",
-      "save & quit", "options", "video", "audio", "controller", "keyboard"
-    )
-    return excludedMenus.none { summary.contains(it) }
   }
 
   private fun collectScreenText(root: AccessibilityNodeInfo): String {
@@ -172,33 +119,34 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Continuous workflow (hides soft keyboard, fills both fields, clicks Submit)
+  // Single-run sequence: chat -> /changemail -> send -> email1 -> email2 -> submit
   // ---------------------------------------------------------------------------
 
-  private fun buildContinuousServerSteps() {
+  private fun buildSingleRunSteps() {
     steps.clear()
 
-    // 1. Tap chat icon on server entry
+    // 1. Open chat
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
 
-    // 2. Wait 2 seconds, set /changemail directly and keep soft keyboard hidden
+    // 2. Set /changemail and suppress keyboard
     steps.add(
-      setTextWithoutKeyboardStep(
+      setTextStep(
         name = "set command",
-        delayMs = AFTER_CHAT_OPEN_WAIT_MS,
+        delayMs = 250L,
         pointKey = CHAT_INPUT,
         text = CHAT_COMMAND,
         fieldIndex = 0
       )
     )
 
-    // 3. Send command and retry until Set email dialog appears
-    steps.add(sendUntilEmailDialogStep("send command and wait dialog", 200L))
+    // 3. Tap send and wait 1 second for email dialog
+    steps.add(tapStep("send command", 200L, SEND_ARROW))
+    steps.add(waitStep("wait email dialog", AFTER_SEND_WAIT_MS))
 
-    // 4. First email field: set email directly and hide keyboard
+    // 4. First email box
     steps.add(
-      setTextWithoutKeyboardStep(
-        name = "fill first email",
+      setTextStep(
+        name = "first email box",
         delayMs = 150L,
         pointKey = EMAIL_FIRST,
         text = TARGET_EMAIL,
@@ -206,10 +154,10 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 5. Second email field: move to second field, set email directly, hide keyboard
+    // 5. Second email box automatically after first finishes
     steps.add(
-      setTextWithoutKeyboardStep(
-        name = "fill second email",
+      setTextStep(
+        name = "second email box",
         delayMs = 250L,
         pointKey = EMAIL_SECOND,
         text = TARGET_EMAIL,
@@ -217,8 +165,8 @@ class MinecraftAutoService : AccessibilityService() {
       )
     )
 
-    // 6. Final Submit button: click and complete task
-    steps.add(tapSubmitStep("tap submit", 250L))
+    // 6. Final white button (Submit) and stop here
+    steps.add(tapSubmitStep("final submit button", 250L))
   }
 
   private fun runNext(id: Int) {
@@ -229,8 +177,7 @@ class MinecraftAutoService : AccessibilityService() {
     }
     if (steps.isEmpty()) {
       isRunning = false
-      lastCycleStartMs = SystemClock.uptimeMillis()
-      report("Task finished, continuing loop")
+      report("Done")
       return
     }
     val step = steps.removeAt(0)
@@ -244,22 +191,12 @@ class MinecraftAutoService : AccessibilityService() {
       try {
         step.action { ok ->
           if (id == runId) {
-            if (ok) {
-              runNext(id)
-            } else {
-              isRunning = false
-              lastCycleStartMs = 0L
-              start()
-            }
+            if (ok) runNext(id) else fail("Stopped at: " + step.name)
           }
         }
       } catch (e: Exception) {
         Log.e(TAG, "Step error: " + step.name, e)
-        if (id == runId) {
-          isRunning = false
-          lastCycleStartMs = 0L
-          start()
-        }
+        if (id == runId) fail("Error at: " + step.name)
       }
     }, step.delayMs)
   }
@@ -286,8 +223,8 @@ class MinecraftAutoService : AccessibilityService() {
   // Step builders
   // ---------------------------------------------------------------------------
 
-  private fun hideSoftKeyboardIfVisible() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+  private fun hideSoftKeyboard() {
+    if (Build.VERSION.SDK_INT >= 30) {
       try {
         performGlobalAction(GLOBAL_ACTION_HIDE_SOFT_KEYBOARD)
       } catch (_: Exception) {
@@ -295,16 +232,23 @@ class MinecraftAutoService : AccessibilityService() {
     }
   }
 
+  private fun waitStep(name: String, delayMs: Long): Step {
+    return Step(name, delayMs) { done ->
+      hideSoftKeyboard()
+      done(true)
+    }
+  }
+
   private fun tapStep(name: String, delayMs: Long, key: String): Step {
     return Step(name, delayMs) { done ->
-      tapWithRetry(point(key), 3) { _ ->
-        hideSoftKeyboardIfVisible()
+      tapWithRetry(point(key), 2) { _ ->
+        hideSoftKeyboard()
         done(true)
       }
     }
   }
 
-  private fun setTextWithoutKeyboardStep(
+  private fun setTextStep(
     name: String,
     delayMs: Long,
     pointKey: String,
@@ -312,8 +256,11 @@ class MinecraftAutoService : AccessibilityService() {
     fieldIndex: Int
   ): Step {
     return Step(name, delayMs) { done ->
-      val setOk = setTextDirect(text, fieldIndex)
-      if (!setOk) {
+      val applied = setTextDirect(text, fieldIndex)
+      if (applied) {
+        hideSoftKeyboard()
+        done(true)
+      } else {
         tapAt(point(pointKey)) {
           handler.postDelayed({
             if (!isMinecraftPackageActive()) {
@@ -321,82 +268,26 @@ class MinecraftAutoService : AccessibilityService() {
               return@postDelayed
             }
             setTextDirect(text, fieldIndex)
-            hideSoftKeyboardIfVisible()
+            hideSoftKeyboard()
             done(true)
           }, 120L)
         }
-      } else {
-        hideSoftKeyboardIfVisible()
-        done(true)
       }
-    }
-  }
-
-  private fun sendUntilEmailDialogStep(name: String, delayMs: Long): Step {
-    return Step(name, delayMs) { done ->
-      val id = runId
-      var attempts = 0
-
-      fun attemptSend() {
-        if (id != runId || !isMinecraftPackageActive()) return
-        if (isEmailModalVisible() || findEditableNodes().size >= 2) {
-          hideSoftKeyboardIfVisible()
-          done(true)
-          return
-        }
-        if (attempts >= MAX_SEND_ATTEMPTS) {
-          done(false)
-          return
-        }
-        attempts++
-
-        val editables = findEditableNodes()
-        if (editables.size == 1 && !isEmailModalVisible()) {
-          val currentVal = editables[0].text?.toString().orEmpty()
-          if (currentVal != CHAT_COMMAND) {
-            setNodeTextDirect(editables[0], CHAT_COMMAND)
-          }
-        }
-
-        tapAt(point(SEND_ARROW)) {
-          hideSoftKeyboardIfVisible()
-          handler.postDelayed({
-            if (id != runId || !isMinecraftPackageActive()) return@postDelayed
-            if (isEmailModalVisible() || findEditableNodes().size >= 2) {
-              hideSoftKeyboardIfVisible()
-              done(true)
-            } else {
-              attemptSend()
-            }
-          }, SEND_RETRY_DELAY_MS)
-        }
-      }
-
-      attemptSend()
     }
   }
 
   private fun tapSubmitStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
-      hideSoftKeyboardIfVisible()
+      hideSoftKeyboard()
       val submitNode = findSubmitNode()
       if (submitNode != null) {
         submitNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
       }
-      tapWithRetry(point(SUBMIT_BUTTON), 3) { _ ->
-        hideSoftKeyboardIfVisible()
+      tapWithRetry(point(SUBMIT_BUTTON), 2) { _ ->
+        hideSoftKeyboard()
         done(true)
       }
     }
-  }
-
-  private fun isEmailModalVisible(): Boolean {
-    val root = rootInActiveWindow ?: return false
-    val text = collectScreenText(root)
-    return text.contains("set email") ||
-      text.contains("enter your new email") ||
-      text.contains("repeat your new email") ||
-      text.contains("submit")
   }
 
   private fun findSubmitNode(): AccessibilityNodeInfo? {
@@ -484,7 +375,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Direct text injection
+  // Direct text injection (no clipboard usage)
   // ---------------------------------------------------------------------------
 
   private fun setTextDirect(text: String, fieldIndex: Int): Boolean {
@@ -546,11 +437,7 @@ class MinecraftAutoService : AccessibilityService() {
     private const val CHAT_COMMAND = "/changemail"
 
     private const val TAP_DURATION = 25L
-    private const val WATCH_INTERVAL_MS = 350L
-    private const val CYCLE_RESTART_GAP_MS = 600L
-    private const val AFTER_CHAT_OPEN_WAIT_MS = 2000L
-    private const val SEND_RETRY_DELAY_MS = 450L
-    private const val MAX_SEND_ATTEMPTS = 14
+    private const val AFTER_SEND_WAIT_MS = 1000L
 
     const val CHAT_ICON = "chat_icon"
     const val CHAT_INPUT = "chat_input"
