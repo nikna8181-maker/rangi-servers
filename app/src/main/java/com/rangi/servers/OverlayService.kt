@@ -26,7 +26,6 @@ import android.widget.Toast
 class OverlayService : AccessibilityService() {
 
     companion object {
-        // عدّل الأمر والبريد والنسق حسب السيرفر والواجهة المطلوبة
         private const val CHAT_COMMAND = "/rank"
         private const val EMAIL_TEXT = "ovlinaov@gmail.com"
     }
@@ -113,7 +112,6 @@ class OverlayService : AccessibilityService() {
         btnStartProcess = inflated.findViewById(R.id.btnStartProcess)
         btnCompleteStep = inflated.findViewById(R.id.btnCompleteStep)
 
-        // يبقى زر "بدء العملية" مخفياً حتى رصد الدخول إلى السيرفر
         btnStartProcess?.visibility = if (hasEnteredServer && !processStarted) View.VISIBLE else View.GONE
         btnCompleteStep?.visibility = View.GONE
 
@@ -155,7 +153,7 @@ class OverlayService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkgName = event.packageName?.toString() ?: return
-        if (pkgName != "com.mojang.minecraftpe") return
+        if (pkgName != MainActivity.MINECRAFT_PACKAGE) return
 
         if (bannerView == null && canShowOverlay()) {
             createFloatingBanner()
@@ -216,12 +214,10 @@ class OverlayService : AccessibilityService() {
         }
     }
 
-    // المرحلة الأولى: فتح الشات، إرسال الأمر، ثم انتظار 1 إلى 2 ثانية
     private fun startFirstStage() {
         processStarted = true
         btnStartProcess?.visibility = View.GONE
 
-        // نقرة لفتح الشات (عدّل الإحداثيات حسب مكان زر الشات في شاشتك)
         tapAt(120f, 120f)
 
         mainHandler.postDelayed({
@@ -233,7 +229,6 @@ class OverlayService : AccessibilityService() {
         }, 500)
     }
 
-    // المرحلة الثانية عند ضغط "أكمل": الخانة الأولى ثم الثانية ثم الوقوف
     private fun runSecondStageEmailFields() {
         btnCompleteStep?.visibility = View.GONE
 
