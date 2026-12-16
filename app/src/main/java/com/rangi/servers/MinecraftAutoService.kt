@@ -43,30 +43,45 @@ class MinecraftAutoService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     instance = this
-    triggerIfReady(200L)
+    scheduleMinecraftCheck(300L)
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    if (event == null || isRunning || emailSessionCompleted) return
-    val pkg = event.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString()
-    if (pkg == MINECRAFT_PACKAGE) {
-      triggerIfReady(150L)
+    if (event == null) return
+
+    val eventPkg = event.packageName?.toString()
+    val activePkg = rootInActiveWindow?.packageName?.toString()
+    val currentPkg = activePkg ?: eventPkg
+
+    // Stop immediately if user leaves Minecraft
+    if (currentPkg != MINECRAFT_PACKAGE) {
+      if (isRunning) {
+        stop()
+      }
+      emailSessionCompleted = false
+      return
+    }
+
+    if (!isRunning && !emailSessionCompleted) {
+      scheduleMinecraftCheck(200L)
     }
   }
 
-  private fun triggerIfReady(delayMs: Long) {
+  private fun scheduleMinecraftCheck(delayMs: Long) {
     handler.postDelayed({
       if (isRunning || emailSessionCompleted) return@postDelayed
       val now = SystemClock.uptimeMillis()
       if (now - lastAutoStartMs < AUTO_START_COOLDOWN_MS) return@postDelayed
-      if (isMinecraftForeground()) {
+      if (isInMinecraftWorldOrServer()) {
         lastAutoStartMs = now
         start()
       }
     }, delayMs)
   }
 
-  override fun onInterrupt() {}
+  override fun onInterrupt() {
+    stop()
+  }
 
   override fun onDestroy() {
     stop()
@@ -80,8 +95,8 @@ class MinecraftAutoService : AccessibilityService() {
 
   fun start(): Boolean {
     if (isRunning) return false
-    if (!isMinecraftForeground()) {
-      report("Minecraft is not in the foreground")
+    if (!isInMinecraftWorldOrServer()) {
+      report("Not inside Minecraft gameplay")
       return false
     }
 
@@ -120,6 +135,38 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
+  // Strict foreground & gameplay verification
+  // ---------------------------------------------------------------------------
+
+  private fun isInMinecraftWorldOrServer(): Boolean {
+    val root = rootInActiveWindow ?: return false
+    val pkg = root.packageName?.toString() ?: return false
+    if (pkg != MINECRAFT_PACKAGE) return false
+
+    val summary = collectScreenText(root)
+    val excludedScreens = listOf(
+      "settings", "talkback", "accessibility", "play", "marketplace",
+      "dressing room", "profile", "achievements", "resume game",
+      "save & quit", "options", "video", "audio", "controller", "keyboard"
+    )
+    return excludedScreens.none { summary.contains(it) }
+  }
+
+  private fun collectScreenText(root: AccessibilityNodeInfo): String {
+    val sb = StringBuilder()
+    fun walk(node: AccessibilityNodeInfo?) {
+      if (node == null) return
+      node.text?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
+      node.contentDescription?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
+      for (i in 0 until node.childCount) {
+        walk(node.getChild(i))
+      }
+    }
+    walk(root)
+    return sb.toString().lowercase()
+  }
+
+  // ---------------------------------------------------------------------------
   // Sequence builder & retries
   // ---------------------------------------------------------------------------
 
@@ -136,13 +183,12 @@ class MinecraftAutoService : AccessibilityService() {
     steps.add(typeStep("type second email", 35L, TARGET_EMAIL, 1))
   }
 
-  private fun isMinecraftForeground(): Boolean {
-    val activePkg = rootInActiveWindow?.packageName?.toString()
-    return activePkg == MINECRAFT_PACKAGE || instance != null
-  }
-
   private fun runNext(id: Int) {
     if (id != runId) return
+    if (!isMinecraftPackageActive()) {
+      fail("Left Minecraft")
+      return
+    }
     if (steps.isEmpty()) {
       isRunning = false
       emailSessionCompleted = true
@@ -153,6 +199,10 @@ class MinecraftAutoService : AccessibilityService() {
 
     handler.postDelayed({
       if (id != runId) return@postDelayed
+      if (!isMinecraftPackageActive()) {
+        fail("Left Minecraft")
+        return@postDelayed
+      }
       try {
         step.action { ok ->
           if (id == runId) {
@@ -164,6 +214,10 @@ class MinecraftAutoService : AccessibilityService() {
         if (id == runId) fail("Crashed at: " + step.name)
       }
     }, step.delayMs)
+  }
+
+  private fun isMinecraftPackageActive(): Boolean {
+    return rootInActiveWindow?.packageName?.toString() == MINECRAFT_PACKAGE
   }
 
   private fun fail(reason: String) {
@@ -217,7 +271,7 @@ class MinecraftAutoService : AccessibilityService() {
       val deadline = SystemClock.uptimeMillis() + 1200L
 
       fun checkLoop() {
-        if (id != runId) return
+        if (id != runId || !isMinecraftPackageActive()) return
         val inputs = findInputNodes()
         if (inputs.size >= 2 || isEmailModalVisible()) {
           dialogRetryCount = 0
@@ -243,17 +297,7 @@ class MinecraftAutoService : AccessibilityService() {
 
   private fun isEmailModalVisible(): Boolean {
     val root = rootInActiveWindow ?: return false
-    val sb = StringBuilder()
-    fun walk(n: AccessibilityNodeInfo?) {
-      if (n == null) return
-      n.text?.toString()?.let { sb.append(it).append(' ') }
-      n.contentDescription?.toString()?.let { sb.append(it).append(' ') }
-      for (i in 0 until n.childCount) {
-        walk(n.getChild(i))
-      }
-    }
-    walk(root)
-    val text = sb.toString().lowercase()
+    val text = collectScreenText(root)
     return text.contains("set email") ||
       text.contains("enter your new email") ||
       text.contains("repeat your new email")
@@ -264,6 +308,10 @@ class MinecraftAutoService : AccessibilityService() {
   // ---------------------------------------------------------------------------
 
   private fun tapWithRetry(p: Pair<Float, Float>, attempts: Int, done: (Boolean) -> Unit) {
+    if (!isMinecraftPackageActive()) {
+      done(false)
+      return
+    }
     tapAt(p) { ok ->
       if (ok) {
         done(true)
@@ -276,6 +324,10 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   private fun tapAt(p: Pair<Float, Float>, done: (Boolean) -> Unit) {
+    if (!isMinecraftPackageActive()) {
+      done(false)
+      return
+    }
     val size = screenSize()
     val path = Path()
     path.moveTo(size.first * p.first, size.second * p.second)
@@ -325,7 +377,7 @@ class MinecraftAutoService : AccessibilityService() {
     val id = runId
     val end = SystemClock.uptimeMillis() + timeoutMs
     fun poll() {
-      if (id != runId) return
+      if (id != runId || !isMinecraftPackageActive()) return
       if (findInputNodes().isNotEmpty()) {
         callback(true)
       } else if (SystemClock.uptimeMillis() >= end) {
@@ -358,6 +410,7 @@ class MinecraftAutoService : AccessibilityService() {
 
   private fun findInputNodes(): List<AccessibilityNodeInfo> {
     val root = rootInActiveWindow ?: return emptyList()
+    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return emptyList()
     val result = ArrayList<AccessibilityNodeInfo>()
     collectEditable(root, result)
     if (result.isEmpty()) {
@@ -402,7 +455,7 @@ class MinecraftAutoService : AccessibilityService() {
     private const val CHAT_COMMAND = "/changemail"
 
     private const val TAP_DURATION = 30L
-    private const val AUTO_START_COOLDOWN_MS = 2000L
+    private const val AUTO_START_COOLDOWN_MS = 2500L
     private const val MAX_DIALOG_RETRIES = 15
 
     const val CHAT_ICON = "chat_icon"
