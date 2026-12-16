@@ -48,7 +48,7 @@ class OverlayService : Service() {
   private var isBubbleAdded = false
 
   private var isMinimizedToBubble = false
-  private var lockBubbleOnlyDuringRun = false
+  private var isAutomationLocked = false
   private var detectedPlayerName: String = ""
   private var selectedRank: String = ""
   private var currentInputText: String = ""
@@ -88,11 +88,8 @@ class OverlayService : Service() {
       if (onMinecraft) {
         refreshFormattedText()
         refreshNextRankButtonStyle()
-        val keepAsBubbleOnly = isMinimizedToBubble ||
-          lockBubbleOnlyDuringRun ||
-          (MinecraftAutoService.instance?.isRunning == true)
-
-        if (keepAsBubbleOnly) {
+        val running = isAutomationLocked || (MinecraftAutoService.instance?.isRunning == true)
+        if (running || isMinimizedToBubble) {
           hideLargeOverlay()
           showBubble()
         } else {
@@ -185,7 +182,7 @@ class OverlayService : Service() {
   }
 
   private fun showLargeOverlay() {
-    if (lockBubbleOnlyDuringRun) return
+    if (isAutomationLocked) return
     val wm = windowManager ?: return
     val view = overlayView ?: return
     val params = overlayParams ?: return
@@ -232,7 +229,7 @@ class OverlayService : Service() {
   private fun refreshNextRankButtonStyle() {
     val btn = nextRankButton ?: return
     val dp = resources.displayMetrics.density
-    val active = (MinecraftAutoService.instance?.isRunning == true) || lockBubbleOnlyDuringRun
+    val active = isAutomationLocked || (MinecraftAutoService.instance?.isRunning == true)
     btn.background = GradientDrawable().apply {
       setColor(if (active) Color.parseColor("#16A34A") else Color.parseColor("#1D4ED8"))
       cornerRadius = 8f * dp
@@ -362,7 +359,7 @@ class OverlayService : Service() {
           true
         }
         MotionEvent.ACTION_UP -> {
-          if (!moved && !lockBubbleOnlyDuringRun && MinecraftAutoService.instance?.isRunning != true) {
+          if (!moved && !isAutomationLocked && MinecraftAutoService.instance?.isRunning != true) {
             isMinimizedToBubble = false
             hideBubble()
             refreshFormattedText()
@@ -470,16 +467,19 @@ class OverlayService : Service() {
       }
       setOnClickListener {
         val service = MinecraftAutoService.instance ?: return@setOnClickListener
+        if (!service.canStartInWorld()) {
+          return@setOnClickListener
+        }
         if (service.isRunning) {
           service.stop()
-          lockBubbleOnlyDuringRun = false
+          isAutomationLocked = false
           isMinimizedToBubble = false
           hideBubble()
           refreshFormattedText()
           showLargeOverlay()
           refreshNextRankButtonStyle()
         } else {
-          lockBubbleOnlyDuringRun = true
+          isAutomationLocked = true
           isMinimizedToBubble = true
           hideLargeOverlay()
           showBubble()
@@ -488,15 +488,13 @@ class OverlayService : Service() {
           service.onStatus = { status ->
             if (status == "Completed" || status == "Stopped") {
               handler.postDelayed({
-                if (MinecraftAutoService.instance?.isRunning != true) {
-                  lockBubbleOnlyDuringRun = false
-                  isMinimizedToBubble = false
-                  hideBubble()
-                  refreshFormattedText()
-                  showLargeOverlay()
-                  refreshNextRankButtonStyle()
-                }
-              }, 200L)
+                isAutomationLocked = false
+                isMinimizedToBubble = false
+                hideBubble()
+                refreshFormattedText()
+                showLargeOverlay()
+                refreshNextRankButtonStyle()
+              }, 300L)
             }
           }
           service.start()
@@ -629,7 +627,7 @@ class OverlayService : Service() {
   }
 
   override fun onDestroy() {
-    lockBubbleOnlyDuringRun = false
+    isAutomationLocked = false
     handler.removeCallbacks(monitorRunnable)
     val wm = windowManager
     val large = overlayView
