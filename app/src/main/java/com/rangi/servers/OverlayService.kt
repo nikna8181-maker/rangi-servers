@@ -40,8 +40,11 @@ class OverlayService : Service() {
   private var overlayView: View? = null
   private var overlayParams: WindowManager.LayoutParams? = null
   private var contentTextView: TextView? = null
-  private var nextRankButton: Button? = null
   private var isOverlayAdded = false
+
+  private var startButtonView: Button? = null
+  private var startButtonParams: WindowManager.LayoutParams? = null
+  private var isStartButtonAdded = false
 
   private var bubbleView: View? = null
   private var bubbleParams: WindowManager.LayoutParams? = null
@@ -87,7 +90,7 @@ class OverlayService : Service() {
       val onMinecraft = isMinecraftInForeground()
       if (onMinecraft) {
         refreshFormattedText()
-        refreshNextRankButtonStyle()
+        refreshStartButtonState()
         val running = isAutomationLocked || (MinecraftAutoService.instance?.isRunning == true)
         if (running || isMinimizedToBubble) {
           hideLargeOverlay()
@@ -96,9 +99,11 @@ class OverlayService : Service() {
           hideBubble()
           showLargeOverlay()
         }
+        showStartButton()
       } else {
         hideLargeOverlay()
         hideBubble()
+        hideStartButton()
       }
       handler.postDelayed(this, 400L)
     }
@@ -122,8 +127,25 @@ class OverlayService : Service() {
         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT
       ).apply {
-        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        gravity = Gravity.TOP or Gravity.START
         x = (10 * dp).toInt()
+        y = (42 * dp).toInt()
+      }
+    }
+
+    if (startButtonView == null) {
+      startButtonView = buildStandaloneStartButton(dp)
+      startButtonParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+        PixelFormat.TRANSLUCENT
+      ).apply {
+        // Positioned on the left side below the overlay
+        gravity = Gravity.BOTTOM or Gravity.START
+        x = (12 * dp).toInt()
+        y = (18 * dp).toInt()
       }
     }
 
@@ -204,6 +226,28 @@ class OverlayService : Service() {
     }
   }
 
+  private fun showStartButton() {
+    val wm = windowManager ?: return
+    val view = startButtonView ?: return
+    val params = startButtonParams ?: return
+
+    view.visibility = View.VISIBLE
+    if (!isStartButtonAdded) {
+      try {
+        wm.addView(view, params)
+        isStartButtonAdded = true
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun hideStartButton() {
+    val view = startButtonView
+    if (view != null && view.visibility != View.GONE) {
+      view.visibility = View.GONE
+    }
+  }
+
   private fun showBubble() {
     val wm = windowManager ?: return
     val view = bubbleView ?: return
@@ -226,17 +270,94 @@ class OverlayService : Service() {
     }
   }
 
-  private fun refreshNextRankButtonStyle() {
-    val btn = nextRankButton ?: return
+  private fun refreshStartButtonState() {
+    val btn = startButtonView ?: return
     val dp = resources.displayMetrics.density
-    val active = isAutomationLocked || (MinecraftAutoService.instance?.isRunning == true)
+    val service = MinecraftAutoService.instance
+    val active = isAutomationLocked || (service?.isRunning == true)
+    val inServer = service?.isInServer() ?: false
+
+    btn.text = if (active) "■ إيقاف" else "▶ تشغيل"
+    btn.alpha = if (active || inServer) 1.0f else 0.55f
     btn.background = GradientDrawable().apply {
-      setColor(if (active) Color.parseColor("#16A34A") else Color.parseColor("#1D4ED8"))
-      cornerRadius = 8f * dp
+      setColor(
+        when {
+          active -> Color.parseColor("#DC2626")
+          inServer -> Color.parseColor("#16A34A")
+          else -> Color.parseColor("#334155")
+        }
+      )
+      cornerRadius = 10f * dp
       setStroke(
         (1.5f * dp).toInt(),
-        if (active) Color.parseColor("#86EFAC") else Color.parseColor("#60A5FA")
+        when {
+          active -> Color.parseColor("#FCA5A5")
+          inServer -> Color.parseColor("#86EFAC")
+          else -> Color.parseColor("#64748B")
+        }
       )
+    }
+  }
+
+  private fun buildStandaloneStartButton(dp: Float): Button {
+    return Button(this).apply {
+      text = "▶ تشغيل"
+      textSize = 11f
+      setTextColor(Color.WHITE)
+      typeface = Typeface.DEFAULT_BOLD
+      isAllCaps = false
+      minHeight = 0
+      minimumHeight = 0
+      minWidth = 0
+      minimumWidth = 0
+      setPadding((14 * dp).toInt(), (7 * dp).toInt(), (14 * dp).toInt(), (7 * dp).toInt())
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#16A34A"))
+        cornerRadius = 10f * dp
+        setStroke((1.5f * dp).toInt(), Color.parseColor("#86EFAC"))
+      }
+      setOnClickListener {
+        val service = MinecraftAutoService.instance ?: return@setOnClickListener
+        if (service.isRunning) {
+          service.stop()
+          isAutomationLocked = false
+          isMinimizedToBubble = false
+          hideBubble()
+          refreshFormattedText()
+          showLargeOverlay()
+          refreshStartButtonState()
+        } else {
+          if (!service.isInServer()) {
+            return@setOnClickListener
+          }
+          isAutomationLocked = true
+          isMinimizedToBubble = true
+          hideLargeOverlay()
+          showBubble()
+          refreshStartButtonState()
+
+          service.onStatus = { status ->
+            if (status == "Completed" || status == "Stopped") {
+              handler.postDelayed({
+                isAutomationLocked = false
+                isMinimizedToBubble = false
+                hideBubble()
+                refreshFormattedText()
+                showLargeOverlay()
+                refreshStartButtonState()
+              }, 350L)
+            }
+          }
+          val started = service.start()
+          if (!started) {
+            isAutomationLocked = false
+            isMinimizedToBubble = false
+            hideBubble()
+            showLargeOverlay()
+            refreshStartButtonState()
+          }
+        }
+      }
     }
   }
 
@@ -444,65 +565,6 @@ class OverlayService : Service() {
     })
     container.addView(inputBox)
 
-    val actionBtn = Button(this).apply {
-      text = "Перейти к следующему рангу"
-      textSize = 10f
-      setTextColor(Color.WHITE)
-      typeface = Typeface.DEFAULT_BOLD
-      isAllCaps = false
-      minHeight = 0
-      minimumHeight = 0
-      val lp = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      ).apply {
-        topMargin = (5 * dp).toInt()
-      }
-      layoutParams = lp
-      setPadding(0, (7 * dp).toInt(), 0, (7 * dp).toInt())
-      background = GradientDrawable().apply {
-        setColor(Color.parseColor("#1D4ED8"))
-        cornerRadius = 8f * dp
-        setStroke((1.5f * dp).toInt(), Color.parseColor("#60A5FA"))
-      }
-      setOnClickListener {
-        val service = MinecraftAutoService.instance ?: return@setOnClickListener
-        if (service.isRunning) {
-          service.stop()
-          isAutomationLocked = false
-          isMinimizedToBubble = false
-          hideBubble()
-          refreshFormattedText()
-          showLargeOverlay()
-          refreshNextRankButtonStyle()
-        } else {
-          // Turn into icon (bubble) immediately and stay locked until full completion
-          isAutomationLocked = true
-          isMinimizedToBubble = true
-          hideLargeOverlay()
-          showBubble()
-          refreshNextRankButtonStyle()
-
-          service.onStatus = { status ->
-            if (status == "Completed" || status == "Stopped") {
-              handler.postDelayed({
-                isAutomationLocked = false
-                isMinimizedToBubble = false
-                hideBubble()
-                refreshFormattedText()
-                showLargeOverlay()
-                refreshNextRankButtonStyle()
-              }, 300L)
-            }
-          }
-          // Wait 1 second before starting the sequence
-          service.start(startDelayMs = 1000L)
-        }
-      }
-    }
-    nextRankButton = actionBtn
-    container.addView(actionBtn)
-
     val snowOverlay = SnowOverlayView(this, dp).apply {
       layoutParams = FrameLayout.LayoutParams(
         FrameLayout.LayoutParams.MATCH_PARENT,
@@ -629,6 +691,7 @@ class OverlayService : Service() {
     isAutomationLocked = false
     handler.removeCallbacks(monitorRunnable)
     val wm = windowManager
+
     val large = overlayView
     if (wm != null && large != null && isOverlayAdded) {
       try {
@@ -638,6 +701,16 @@ class OverlayService : Service() {
     }
     isOverlayAdded = false
     overlayView = null
+
+    val startBtn = startButtonView
+    if (wm != null && startBtn != null && isStartButtonAdded) {
+      try {
+        wm.removeView(startBtn)
+      } catch (_: Exception) {
+      }
+    }
+    isStartButtonAdded = false
+    startButtonView = null
 
     val bubble = bubbleView
     if (wm != null && bubble != null && isBubbleAdded) {
