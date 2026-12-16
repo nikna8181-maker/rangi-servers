@@ -40,14 +40,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    if (event == null) return
-    val eventPkg = event.packageName?.toString()
-    val activePkg = rootInActiveWindow?.packageName?.toString()
-    val currentPkg = activePkg ?: eventPkg
-
-    if (currentPkg != null && currentPkg != MINECRAFT_PACKAGE && isRunning) {
-      stop()
-    }
+    // Kept clear so manual execution is never interrupted by window events
   }
 
   override fun onInterrupt() {
@@ -73,7 +66,7 @@ class MinecraftAutoService : AccessibilityService() {
     steps.clear()
     isRunning = true
 
-    buildOrderedSteps()
+    buildFullSteps()
     report("Started")
     runNext(runId)
     return true
@@ -103,20 +96,20 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Sequence: chat -> /addemail -> pause -> send -> wait 1s -> box1 -> pause -> box2 -> pause -> submit
+  // Full sequence: open chat -> /addemail -> send -> wait 1s -> box1 -> box2 -> submit
   // ---------------------------------------------------------------------------
 
-  private fun buildOrderedSteps() {
+  private fun buildFullSteps() {
     steps.clear()
 
-    // 1. Tap chat icon
-    steps.add(tapStep("open chat", 0L, CHAT_ICON))
+    // 1. Open chat if not already open
+    steps.add(tapStep("open chat", 150L, CHAT_ICON))
 
-    // 2. Tap chat input box, set /addemail, and pause briefly
+    // 2. Tap chat input bar, set /addemail, and pause
     steps.add(
       tapAndFillStep(
         name = "type addemail",
-        delayMs = 250L,
+        delayMs = 300L,
         fieldIndex = 0,
         text = CHAT_COMMAND,
         pointKey = CHAT_INPUT
@@ -124,36 +117,36 @@ class MinecraftAutoService : AccessibilityService() {
     )
     steps.add(waitStep("pause after command", 250L))
 
-    // 3. Tap send button and wait 1 second for email dialog
-    steps.add(tapStep("send command", 100L, SEND_ARROW))
+    // 3. Tap send button and wait 1 second for Set email dialog
+    steps.add(tapStep("send command", 150L, SEND_ARROW))
     steps.add(waitStep("wait email dialog", AFTER_SEND_WAIT_MS))
 
-    // 4. Tap first email frame, put email, and pause
+    // 4. First email bar: tap and enter email, then pause
     steps.add(
       tapAndFillStep(
-        name = "first email frame",
-        delayMs = 150L,
+        name = "first email box",
+        delayMs = 200L,
         fieldIndex = 0,
         text = TARGET_EMAIL,
         pointKey = EMAIL_FIRST
       )
     )
-    steps.add(waitStep("pause after first frame", 300L))
+    steps.add(waitStep("pause after first email", 300L))
 
-    // 5. Tap second email frame, put same email, and pause
+    // 5. Second email bar: tap and enter same email, then pause
     steps.add(
       tapAndFillStep(
-        name = "second email frame",
-        delayMs = 150L,
+        name = "second email box",
+        delayMs = 200L,
         fieldIndex = 1,
         text = TARGET_EMAIL,
         pointKey = EMAIL_SECOND
       )
     )
-    steps.add(waitStep("pause after second frame", 300L))
+    steps.add(waitStep("pause after second email", 300L))
 
-    // 6. Tap final confirmation frame (Submit)
-    steps.add(tapStep("confirm submit frame", 200L, SUBMIT_BUTTON))
+    // 6. Final submit button
+    steps.add(tapStep("final submit", 200L, SUBMIT_BUTTON))
   }
 
   private fun runNext(id: Int) {
@@ -227,13 +220,13 @@ class MinecraftAutoService : AccessibilityService() {
             setNodeText(editables[idx], text)
           }
           done()
-        }, 140L)
+        }, 160L)
       }
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Minecraft-only editable node helpers (ignores overlay fields completely)
+  // Minecraft-only editable node helpers (never touches overlay fields)
   // ---------------------------------------------------------------------------
 
   private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
@@ -281,13 +274,16 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Coordinate gestures
+  // Touch gesture dispatch
   // ---------------------------------------------------------------------------
 
   private fun tapAt(p: Pair<Float, Float>, done: () -> Unit) {
     val size = screenSize()
+    val x = (size.first * p.first).coerceIn(1f, (size.first - 1f).coerceAtLeast(1f))
+    val y = (size.second * p.second).coerceIn(1f, (size.second - 1f).coerceAtLeast(1f))
+
     val path = Path()
-    path.moveTo(size.first * p.first, size.second * p.second)
+    path.moveTo(x, y)
     val stroke = GestureDescription.StrokeDescription(path, 0L, TAP_DURATION)
     val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
@@ -302,7 +298,10 @@ class MinecraftAutoService : AccessibilityService() {
     }
 
     val dispatched = dispatchGesture(gesture, callback, handler)
-    if (!dispatched) done()
+    if (!dispatched) {
+      Log.w(TAG, "dispatchGesture returned false at ($x, $y)")
+      done()
+    }
   }
 
   private fun screenSize(): Pair<Float, Float> {
@@ -337,7 +336,7 @@ class MinecraftAutoService : AccessibilityService() {
     private const val TARGET_EMAIL = "ovlinaov@gmail.com"
     private const val CHAT_COMMAND = "/addemail"
 
-    private const val TAP_DURATION = 30L
+    private const val TAP_DURATION = 45L
     private const val AFTER_SEND_WAIT_MS = 1000L
 
     const val CHAT_ICON = "chat_icon"
