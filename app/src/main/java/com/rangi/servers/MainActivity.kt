@@ -171,7 +171,7 @@ class MainActivity : AppCompatActivity() {
     }
     centerCard.addView(inputName)
 
-    // Small label above the rank dropdown
+    // Label above the rank dropdown
     val rankLabel = TextView(this).apply {
       text = "Выберите ранг ▼"
       textSize = 13f
@@ -181,7 +181,7 @@ class MainActivity : AppCompatActivity() {
     }
     centerCard.addView(rankLabel)
 
-    // Rank dropdown: each rank is shown in its own color (see Ranks.kt)
+    // Rank dropdown using colored items from Ranks.kt
     val rankSpinner = Spinner(this).apply {
       adapter = RankAdapter(this@MainActivity)
       setSelection(getSavedRankIndex())
@@ -302,7 +302,7 @@ class MainActivity : AppCompatActivity() {
       ?: ""
   }
 
-  // Saves the position of the chosen rank in the Ranks.list
+  // Saves selected rank index for overlay display
   private fun saveRankIndex(index: Int) {
     getSharedPreferences("mc_prefs", MODE_PRIVATE)
       .edit()
