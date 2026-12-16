@@ -5,7 +5,9 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -24,10 +26,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.random.Random
 
 class OverlayService : Service() {
 
@@ -43,8 +47,10 @@ class OverlayService : Service() {
 
   private var isMinimizedToBubble = false
   private var detectedPlayerName: String = ""
+  private var selectedRank: String = ""
   private var currentInputText: String = ""
   private var lastForegroundPackage: String? = null
+  private var dotStep = 0
 
   private val handler = Handler(Looper.getMainLooper())
   private val targetMinecraftPackage = "com.mojang.minecraftpe"
@@ -68,8 +74,13 @@ class OverlayService : Service() {
     'f' to Color.WHITE
   )
 
+  private val rankColorMap: Map<String, Int> by lazy {
+    Ranks.list.associate { it.name to it.color }
+  }
+
   private val monitorRunnable = object : Runnable {
     override fun run() {
+      dotStep = (dotStep + 1) % 3
       val onMinecraft = isMinecraftInForeground()
       if (onMinecraft) {
         refreshFormattedText()
@@ -209,10 +220,72 @@ class OverlayService : Service() {
     }
   }
 
+  private fun currentDots(): String = when (dotStep) {
+    0 -> "."
+    1 -> ".."
+    else -> "..."
+  }
+
+  private fun applyAnimatedDots(text: String): String {
+    val dots = currentDots()
+    return text
+      .replace("Проверка аккаунта...", "Проверка аккаунта$dots")
+      .replace("ожидание ...", "ожидание $dots")
+      .replace("ожидающий ...", "ожидающий $dots")
+  }
+
+  private fun formatRankSlotLine(rank: String): String {
+    val clean = rank.trim()
+    val displayValue = if (clean.isEmpty()) "[          ]" else "[ $clean ]"
+    return "▸ Выбранный ранг: $displayValue"
+  }
+
+  private fun formatCodeSlotLine(code: String): String {
+    val clean = code.trim()
+    val displayValue = if (clean.isEmpty()) "[          ]" else "[ $clean ]"
+    return "▸ Вставьте код сюда: $displayValue"
+  }
+
   private fun refreshFormattedText() {
     detectedPlayerName = readPlayerNameFromPrefs()
-    val raw = Config.buildMainOverlayText(detectedPlayerName, currentInputText)
-    contentTextView?.text = formatText(raw)
+    selectedRank = readSelectedRankFromPrefs()
+
+    val raw = Config.buildMainOverlayText(detectedPlayerName, currentInputText, selectedRank)
+    val animated = applyAnimatedDots(raw)
+
+    val rankLine = formatRankSlotLine(selectedRank)
+    val codeLine = formatCodeSlotLine(currentInputText)
+
+    val updatedText = if (animated.contains("▸ Вставьте код сюда:")) {
+      animated.replace(
+        Regex("▸ Вставьте код сюда:.*"),
+        "$rankLine\n$codeLine"
+      )
+    } else {
+      "$animated\n$rankLine\n$codeLine"
+    }
+
+    val formatted = SpannableStringBuilder(formatText(updatedText))
+    val rankColor = rankColorMap[selectedRank.trim()]
+    if (rankColor != null && selectedRank.trim().isNotEmpty()) {
+      val rankStart = formatted.indexOf(selectedRank.trim())
+      if (rankStart >= 0) {
+        formatted.setSpan(
+          ForegroundColorSpan(rankColor),
+          rankStart,
+          rankStart + selectedRank.trim().length,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        formatted.setSpan(
+          StyleSpan(Typeface.BOLD),
+          rankStart,
+          rankStart + selectedRank.trim().length,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+      }
+    }
+
+    contentTextView?.text = formatted
   }
 
   private fun buildFloatingBubble(dp: Float): View {
@@ -282,6 +355,8 @@ class OverlayService : Service() {
   }
 
   private fun buildLargeOverlay(dp: Float): View {
+    val rootFrame = FrameLayout(this)
+
     val container = LinearLayout(this)
     container.orientation = LinearLayout.VERTICAL
     val pad = (12 * dp).toInt()
@@ -349,7 +424,77 @@ class OverlayService : Service() {
     })
     container.addView(inputBox)
 
-    return container
+    val snowOverlay = SnowOverlayView(this, dp).apply {
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+      )
+    }
+
+    rootFrame.addView(container)
+    rootFrame.addView(snowOverlay)
+
+    return rootFrame
+  }
+
+  private class SnowOverlayView(context: Context, private val dp: Float) : View(context) {
+    private data class Flake(
+      var x: Float,
+      var y: Float,
+      val radius: Float,
+      val speedY: Float,
+      val driftX: Float,
+      val alpha: Int
+    )
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.WHITE
+      style = Paint.Style.FILL
+    }
+    private val flakes = mutableListOf<Flake>()
+    private var initialized = false
+
+    private fun initFlakes(w: Int, h: Int) {
+      flakes.clear()
+      val count = 24
+      for (i in 0 until count) {
+        flakes.add(
+          Flake(
+            x = Random.nextFloat() * w.coerceAtLeast(1),
+            y = Random.nextFloat() * h.coerceAtLeast(1),
+            radius = (1.5f + Random.nextFloat() * 2.2f) * dp,
+            speedY = (0.8f + Random.nextFloat() * 1.6f) * dp,
+            driftX = (-0.4f + Random.nextFloat() * 0.8f) * dp,
+            alpha = Random.nextInt(90, 210)
+          )
+        )
+      }
+      initialized = true
+    }
+
+    override fun onDraw(canvas: Canvas) {
+      super.onDraw(canvas)
+      if (width <= 0 || height <= 0) return
+      if (!initialized) {
+        initFlakes(width, height)
+      }
+
+      for (flake in flakes) {
+        flake.y += flake.speedY
+        flake.x += flake.driftX
+        if (flake.y > height) {
+          flake.y = -flake.radius * 2
+          flake.x = Random.nextFloat() * width
+        }
+        if (flake.x < 0) flake.x = width.toFloat()
+        if (flake.x > width) flake.x = 0f
+
+        paint.alpha = flake.alpha
+        canvas.drawCircle(flake.x, flake.y, flake.radius, paint)
+      }
+
+      postInvalidateOnAnimation()
+    }
   }
 
   private fun formatText(raw: String): CharSequence {
@@ -390,6 +535,15 @@ class OverlayService : Service() {
       .getString("manual_player_name", "")
       ?.trim()
       ?: ""
+  }
+
+  private fun readSelectedRankFromPrefs(): String {
+    val prefs = getSharedPreferences("mc_prefs", Context.MODE_PRIVATE)
+    val rankIndex = prefs.getInt("manual_player_rank", -1)
+    if (rankIndex in Ranks.list.indices) {
+      return Ranks.list[rankIndex].name
+    }
+    return ""
   }
 
   override fun onDestroy() {
