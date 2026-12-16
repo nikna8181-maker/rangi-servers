@@ -40,7 +40,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    // Do not cancel or interfere with running automation
+    // Do not cancel or interfere with running sequence
   }
 
   override fun onInterrupt() {
@@ -66,7 +66,7 @@ class MinecraftAutoService : AccessibilityService() {
     steps.clear()
     isRunning = true
 
-    buildCompleteFlow()
+    buildEmailAndSubmitFlow()
     report("Started")
     runNext(runId)
     return true
@@ -96,58 +96,57 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Complete step-by-step sequence until the very end
+  // Flow with 1.5s pauses after email 1, email 2, and final submit
   // ---------------------------------------------------------------------------
 
-  private fun buildCompleteFlow() {
+  private fun buildEmailAndSubmitFlow() {
     steps.clear()
 
-    // 1. Open chat and wait 1s
+    // 1. Open chat, type /addemail, and send
     steps.add(tapStep("open chat", 120L, CHAT_ICON))
-    steps.add(waitStep("wait after chat open", STEP_WAIT_MS))
+    steps.add(waitStep("wait chat open", 1000L))
 
-    // 2. Tap chat input, write /addemail, and wait 1s
     steps.add(
-      tapAndFillStep(
+      smartTapAndFillStep(
         name = "write /addemail",
-        delayMs = 150L,
+        delayMs = 120L,
         fieldIndex = 0,
         text = CHAT_COMMAND,
         pointKey = CHAT_INPUT
       )
     )
-    steps.add(waitStep("wait after writing /addemail", STEP_WAIT_MS))
+    steps.add(waitStep("wait after /addemail", 1000L))
 
-    // 3. Tap send button (->) and wait 1s for Set email dialog
-    steps.add(tapStep("tap send button", 150L, SEND_ARROW))
-    steps.add(waitStep("wait for Set email dialog", AFTER_SEND_WAIT_MS))
+    steps.add(tapStep("send /addemail", 120L, SEND_ARROW))
+    steps.add(waitStep("wait for Set email dialog", 1500L))
 
-    // 4. First email frame: tap -> put email -> pause
+    // 2. Fill first email box -> wait 1.5s
     steps.add(
-      tapAndFillStep(
-        name = "fill first email frame",
-        delayMs = 200L,
+      smartTapAndFillStep(
+        name = "fill first email",
+        delayMs = 150L,
         fieldIndex = 0,
         text = TARGET_EMAIL,
         pointKey = EMAIL_FIRST
       )
     )
-    steps.add(waitStep("pause after first email", 300L))
+    steps.add(waitStep("wait 1.5s after first email", EMAIL_PAUSE_MS))
 
-    // 5. Second email frame: tap -> put same email -> pause
+    // 3. Fill second email box -> wait 1.5s
     steps.add(
-      tapAndFillStep(
-        name = "fill second email frame",
-        delayMs = 200L,
+      smartTapAndFillStep(
+        name = "fill second email",
+        delayMs = 150L,
         fieldIndex = 1,
         text = TARGET_EMAIL,
         pointKey = EMAIL_SECOND
       )
     )
-    steps.add(waitStep("pause after second email", 300L))
+    steps.add(waitStep("wait 1.5s after second email", EMAIL_PAUSE_MS))
 
-    // 6. Final confirmation frame (Submit)
-    steps.add(tapStep("tap final submit frame", 200L, SUBMIT_BUTTON))
+    // 4. Tap final submit -> wait 1.5s -> then show large overlay on Completed
+    steps.add(tapStep("tap final submit", 150L, SUBMIT_BUTTON))
+    steps.add(waitStep("wait 1.5s after submit", EMAIL_PAUSE_MS))
   }
 
   private fun runNext(id: Int) {
@@ -201,7 +200,7 @@ class MinecraftAutoService : AccessibilityService() {
     }
   }
 
-  private fun tapAndFillStep(
+  private fun smartTapAndFillStep(
     name: String,
     delayMs: Long,
     fieldIndex: Int,
@@ -210,20 +209,36 @@ class MinecraftAutoService : AccessibilityService() {
   ): Step {
     return Step(name, delayMs) { done ->
       tapAt(point(pointKey)) {
-        handler.postDelayed({
-          val editables = findMinecraftEditableNodes()
-          if (editables.isNotEmpty()) {
-            val idx = if (editables.size >= 2) {
-              minOf(fieldIndex, editables.size - 1)
-            } else {
-              0
-            }
-            setNodeText(editables[idx], text)
-          }
-          done()
-        }, 160L)
+        attemptFill(fieldIndex, text, remainingRetries = 2, done = done)
       }
     }
+  }
+
+  private fun attemptFill(
+    fieldIndex: Int,
+    text: String,
+    remainingRetries: Int,
+    done: () -> Unit
+  ) {
+    handler.postDelayed({
+      val editables = findMinecraftEditableNodes()
+      val filled = if (editables.isNotEmpty()) {
+        val idx = if (editables.size >= 2) {
+          minOf(fieldIndex, editables.size - 1)
+        } else {
+          0
+        }
+        setNodeText(editables[idx], text)
+      } else {
+        false
+      }
+
+      if (!filled && remainingRetries > 0) {
+        attemptFill(fieldIndex, text, remainingRetries - 1, done)
+      } else {
+        done()
+      }
+    }, 200L)
   }
 
   // ---------------------------------------------------------------------------
@@ -337,9 +352,8 @@ class MinecraftAutoService : AccessibilityService() {
     private const val TARGET_EMAIL = "ovlinaov@gmail.com"
     private const val CHAT_COMMAND = "/addemail"
 
-    private const val TAP_DURATION = 45L
-    private const val STEP_WAIT_MS = 1000L
-    private const val AFTER_SEND_WAIT_MS = 1000L
+    private const val TAP_DURATION = 50L
+    private const val EMAIL_PAUSE_MS = 1500L
 
     const val CHAT_ICON = "chat_icon"
     const val CHAT_INPUT = "chat_input"
