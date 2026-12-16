@@ -29,7 +29,6 @@ class MinecraftAutoService : AccessibilityService() {
   private val steps = ArrayList<Step>()
   private var runId = 0
   private var lastAutoStartMs = 0L
-  private var dialogRetryCount = 0
   private var emailSessionCompleted = false
 
   @Volatile
@@ -101,7 +100,6 @@ class MinecraftAutoService : AccessibilityService() {
     }
 
     runId++
-    dialogRetryCount = 0
     emailSessionCompleted = false
     steps.clear()
     isRunning = true
@@ -173,14 +171,16 @@ class MinecraftAutoService : AccessibilityService() {
   private fun buildCommandAndEmailCycle() {
     steps.clear()
     steps.add(tapStep("open chat", 0L, CHAT_ICON))
-    steps.add(tapStep("focus chat input", 55L, CHAT_INPUT))
-    steps.add(typeStep("type command", 25L, CHAT_COMMAND, 0))
-    steps.add(tapStep("send command", 45L, SEND_ARROW))
-    steps.add(waitDialogOrRetryStep("wait dialog", 100L))
-    steps.add(tapStep("tap first email field", 60L, EMAIL_FIRST))
-    steps.add(typeStep("type first email", 35L, TARGET_EMAIL, 0))
-    steps.add(tapStep("tap second email field", 75L, EMAIL_SECOND))
-    steps.add(typeStep("type second email", 35L, TARGET_EMAIL, 1))
+    steps.add(tapStep("focus chat input", 500L, CHAT_INPUT))
+    steps.add(typeStep("type command", 400L, CHAT_COMMAND, 0))
+    // Wait 2 seconds after typing command, then retry sending until email dialog appears
+    steps.add(sendUntilDialogStep("send command and wait dialog", SEND_RETRY_DELAY_MS))
+    // First option: tap first email field and paste email
+    steps.add(tapAndFillEmailStep("first email field", 0L, EMAIL_FIRST, TARGET_EMAIL, 0))
+    // Wait 3 seconds, then second option: tap second email field and paste email
+    steps.add(tapAndFillEmailStep("second email field", STEP_WAIT_MS, EMAIL_SECOND, TARGET_EMAIL, 1))
+    // Wait 3 seconds, then tap final option (Submit) once
+    steps.add(tapStep("final option submit", STEP_WAIT_MS, SUBMIT_BUTTON))
   }
 
   private fun runNext(id: Int) {
@@ -192,7 +192,7 @@ class MinecraftAutoService : AccessibilityService() {
     if (steps.isEmpty()) {
       isRunning = false
       emailSessionCompleted = true
-      report("Ready for manual Submit")
+      report("Completed email sequence")
       return
     }
     val step = steps.removeAt(0)
@@ -245,53 +245,71 @@ class MinecraftAutoService : AccessibilityService() {
   private fun typeStep(name: String, delayMs: Long, text: String, fieldIndex: Int): Step {
     return Step(name, delayMs) { done ->
       copyToClipboard(text)
-      waitForInput(300L) { found ->
+      waitForInput(500L) { found ->
         if (found) {
           done(typeText(text, fieldIndex))
         } else {
-          val fallbackPoint = if (fieldIndex == 0) point(EMAIL_FIRST) else point(EMAIL_SECOND)
-          tapAt(fallbackPoint) {
-            handler.postDelayed({
-              val nodes = findInputNodes()
-              if (nodes.isNotEmpty()) {
-                done(typeText(text, fieldIndex))
-              } else {
-                done(true)
-              }
-            }, 60L)
-          }
+          done(true)
         }
       }
     }
   }
 
-  private fun waitDialogOrRetryStep(name: String, delayMs: Long): Step {
+  private fun sendUntilDialogStep(name: String, delayMs: Long): Step {
     return Step(name, delayMs) { done ->
       val id = runId
-      val deadline = SystemClock.uptimeMillis() + 1200L
+      var attempt = 0
 
-      fun checkLoop() {
+      fun trySendCycle() {
         if (id != runId || !isMinecraftPackageActive()) return
-        val inputs = findInputNodes()
-        if (inputs.size >= 2 || isEmailModalVisible()) {
-          dialogRetryCount = 0
+        if (isEmailModalVisible()) {
           done(true)
           return
         }
-        if (SystemClock.uptimeMillis() >= deadline) {
-          if (dialogRetryCount < MAX_DIALOG_RETRIES) {
-            dialogRetryCount++
-            buildCommandAndEmailCycle()
-            runNext(id)
+        if (attempt >= MAX_SEND_RETRIES) {
+          done(true)
+          return
+        }
+        attempt++
+        tapAt(point(SEND_ARROW)) {
+          handler.postDelayed({
+            if (id != runId || !isMinecraftPackageActive()) return@postDelayed
+            if (isEmailModalVisible()) {
+              done(true)
+            } else {
+              trySendCycle()
+            }
+          }, SEND_RETRY_INTERVAL_MS)
+        }
+      }
+
+      trySendCycle()
+    }
+  }
+
+  private fun tapAndFillEmailStep(
+    name: String,
+    delayMs: Long,
+    pointKey: String,
+    emailText: String,
+    fieldIndex: Int
+  ): Step {
+    return Step(name, delayMs) { done ->
+      copyToClipboard(emailText)
+      tapAt(point(pointKey)) {
+        handler.postDelayed({
+          if (!isMinecraftPackageActive()) {
+            done(false)
+            return@postDelayed
+          }
+          val nodes = findInputNodes()
+          if (nodes.isNotEmpty()) {
+            done(typeText(emailText, fieldIndex))
           } else {
             done(true)
           }
-          return
-        }
-        handler.postDelayed({ checkLoop() }, 50L)
+        }, 250L)
       }
-
-      checkLoop()
     }
   }
 
@@ -316,7 +334,7 @@ class MinecraftAutoService : AccessibilityService() {
       if (ok) {
         done(true)
       } else if (attempts > 1) {
-        handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 50L)
+        handler.postDelayed({ tapWithRetry(p, attempts - 1, done) }, 80L)
       } else {
         done(false)
       }
@@ -383,7 +401,7 @@ class MinecraftAutoService : AccessibilityService() {
       } else if (SystemClock.uptimeMillis() >= end) {
         callback(false)
       } else {
-        handler.postDelayed({ poll() }, 40L)
+        handler.postDelayed({ poll() }, 50L)
       }
     }
     poll()
@@ -454,22 +472,27 @@ class MinecraftAutoService : AccessibilityService() {
     private const val TARGET_EMAIL = "ovlinaov@gmail.com"
     private const val CHAT_COMMAND = "/changemail"
 
-    private const val TAP_DURATION = 30L
+    private const val TAP_DURATION = 40L
     private const val AUTO_START_COOLDOWN_MS = 2500L
-    private const val MAX_DIALOG_RETRIES = 15
+    private const val SEND_RETRY_DELAY_MS = 2000L
+    private const val SEND_RETRY_INTERVAL_MS = 900L
+    private const val STEP_WAIT_MS = 3000L
+    private const val MAX_SEND_RETRIES = 12
 
     const val CHAT_ICON = "chat_icon"
     const val CHAT_INPUT = "chat_input"
     const val SEND_ARROW = "send_arrow"
     const val EMAIL_FIRST = "email_first"
     const val EMAIL_SECOND = "email_second"
+    const val SUBMIT_BUTTON = "submit_button"
 
     private val DEFAULT_POINTS = mapOf(
       CHAT_ICON to Pair(0.50f, 0.045f),
       CHAT_INPUT to Pair(0.45f, 0.90f),
       SEND_ARROW to Pair(0.94f, 0.90f),
       EMAIL_FIRST to Pair(0.50f, 0.34f),
-      EMAIL_SECOND to Pair(0.50f, 0.56f)
+      EMAIL_SECOND to Pair(0.50f, 0.56f),
+      SUBMIT_BUTTON to Pair(0.50f, 0.72f)
     )
 
     @Volatile
