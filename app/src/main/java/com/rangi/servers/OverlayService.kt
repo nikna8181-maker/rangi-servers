@@ -7,8 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -31,6 +35,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.sin
 import kotlin.random.Random
 
 class OverlayService : Service() {
@@ -49,6 +54,10 @@ class OverlayService : Service() {
   private var bubbleParams: WindowManager.LayoutParams? = null
   private var isBubbleAdded = false
 
+  private var loadingOverlayView: LoadingScreenView? = null
+  private var loadingOverlayParams: WindowManager.LayoutParams? = null
+  private var isLoadingOverlayAdded = false
+
   private var isMinimizedToBubble = false
   private var isAutomationLocked = false
   private var detectedPlayerName: String = ""
@@ -58,11 +67,15 @@ class OverlayService : Service() {
   private var lastEventTimestamp: Long = 0L
   private var dotStep = 0
 
-  // Hide timer upon entering Minecraft (1 minute = 60,000 ms)
+  // Hide timer upon entering Minecraft (1 minute and 7 seconds = 67,000 ms)
   private var wasMinecraftInForeground = false
   private var hasEvaluatedInitialState = false
   private var buttonUnlockAtMillis = 0L
-  private val enterMinecraftHideDurationMs = 60000L
+  private val enterMinecraftHideDurationMs = 67000L
+
+  // Full-screen loading duration: 1 minute and 30 seconds = 90,000 ms
+  private val loadingTotalDurationMs = 90000L
+  private var loadingStartMillis = 0L
 
   private val handler = Handler(Looper.getMainLooper())
   private val targetMinecraftPackage = "com.mojang.minecraftpe"
@@ -107,12 +120,20 @@ class OverlayService : Service() {
         refreshRankButtonStyle()
         val service = MinecraftAutoService.instance
         val running = isAutomationLocked || (service?.isRunning == true)
-        if (running || isMinimizedToBubble) {
+
+        if (running) {
           hideLargeOverlay()
-          showBubble()
-        } else {
           hideBubble()
-          showLargeOverlay()
+          showLoadingOverlay(now)
+        } else {
+          hideLoadingOverlay()
+          if (isMinimizedToBubble) {
+            hideLargeOverlay()
+            showBubble()
+          } else {
+            hideBubble()
+            showLargeOverlay()
+          }
         }
 
         val inServer = service?.isActuallyInServer() ?: false
@@ -125,8 +146,11 @@ class OverlayService : Service() {
         hideLargeOverlay()
         hideBubble()
         hideRankButton()
+        if (!isAutomationLocked) {
+          hideLoadingOverlay()
+        }
       }
-      handler.postDelayed(this, 250L)
+      handler.postDelayed(this, 100L)
     }
   }
 
@@ -188,9 +212,65 @@ class OverlayService : Service() {
       }
     }
 
+    if (loadingOverlayView == null) {
+      loadingOverlayView = LoadingScreenView(this, dp)
+      loadingOverlayParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+        PixelFormat.TRANSLUCENT
+      ).apply {
+        gravity = Gravity.TOP or Gravity.START
+      }
+    }
+
     handler.removeCallbacks(monitorRunnable)
     handler.post(monitorRunnable)
     return START_STICKY
+  }
+
+  private fun showLoadingOverlay(now: Long) {
+    val wm = windowManager ?: return
+    val view = loadingOverlayView ?: return
+    val params = loadingOverlayParams ?: return
+
+    if (loadingStartMillis == 0L) {
+      loadingStartMillis = now
+    }
+    val elapsed = (now - loadingStartMillis).coerceAtLeast(0L)
+    val progress = (elapsed.toFloat() / loadingTotalDurationMs.toFloat()).coerceIn(0f, 1f)
+    view.updateProgress(progress, elapsed)
+
+    view.visibility = View.VISIBLE
+    if (!isLoadingOverlayAdded) {
+      try {
+        wm.addView(view, params)
+        isLoadingOverlayAdded = true
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun hideLoadingOverlay() {
+    loadingStartMillis = 0L
+    val view = loadingOverlayView
+    if (view != null && view.visibility != View.GONE) {
+      view.visibility = View.GONE
+    }
+  }
+
+  private fun finishAutomationSession() {
+    isAutomationLocked = false
+    isMinimizedToBubble = false
+    loadingStartMillis = 0L
+    hideLoadingOverlay()
+    hideBubble()
+    refreshFormattedText()
+    showLargeOverlay()
+    refreshRankButtonStyle()
   }
 
   private fun isMinecraftInForeground(): Boolean {
@@ -349,12 +429,7 @@ class OverlayService : Service() {
         val service = MinecraftAutoService.instance ?: return@setOnClickListener
         if (service.isRunning) {
           service.stop()
-          isAutomationLocked = false
-          isMinimizedToBubble = false
-          hideBubble()
-          refreshFormattedText()
-          showLargeOverlay()
-          refreshRankButtonStyle()
+          finishAutomationSession()
         } else {
           if (!service.isActuallyInServer()) {
             hideRankButton()
@@ -362,32 +437,261 @@ class OverlayService : Service() {
           }
           isAutomationLocked = true
           isMinimizedToBubble = true
+          loadingStartMillis = System.currentTimeMillis()
           hideLargeOverlay()
-          showBubble()
+          hideBubble()
+          showLoadingOverlay(loadingStartMillis)
           refreshRankButtonStyle()
 
           service.onStatus = { status ->
             if (status == "Completed" || status == "Stopped") {
+              val remaining = (loadingStartMillis + loadingTotalDurationMs - System.currentTimeMillis())
+                .coerceAtLeast(350L)
               handler.postDelayed({
-                isAutomationLocked = false
-                isMinimizedToBubble = false
-                hideBubble()
-                refreshFormattedText()
-                showLargeOverlay()
-                refreshRankButtonStyle()
-              }, 350L)
+                finishAutomationSession()
+              }, remaining)
             }
           }
           val started = service.start(startDelayMs = 1500L)
           if (!started) {
-            isAutomationLocked = false
-            isMinimizedToBubble = false
-            hideBubble()
-            showLargeOverlay()
-            refreshRankButtonStyle()
+            finishAutomationSession()
           }
         }
       }
+    }
+  }
+
+  /**
+   * Full-screen loading view with birch-forest atmosphere, "LOADING" title,
+   * slow 90-second progress bar (0% -> 100%), and a running character on top.
+   */
+  private class LoadingScreenView(context: Context, private val dp: Float) : View(context) {
+    private var progress: Float = 0f
+    private var elapsedMs: Long = 0L
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val treePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val foliagePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val groundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.WHITE
+      typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+      textAlign = Paint.Align.CENTER
+      setShadowLayer(18f * dp, 0f, 3f * dp, Color.parseColor("#CC0A192F"))
+    }
+    private val percentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.parseColor("#E2E8F0")
+      typeface = Typeface.MONOSPACE
+      textAlign = Paint.Align.CENTER
+      setShadowLayer(8f * dp, 0f, 2f * dp, Color.BLACK)
+    }
+    private val barFramePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val barFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val hairPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val limbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init {
+      isClickable = true
+      isFocusable = true
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+      // Absorb all touches during loading so accidental screen taps are blocked
+      return true
+    }
+
+    fun updateProgress(newProgress: Float, newElapsedMs: Long) {
+      progress = newProgress.coerceIn(0f, 1f)
+      elapsedMs = newElapsedMs
+      invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+      super.onSizeChanged(w, h, oldw, oldh)
+      if (w <= 0 || h <= 0) return
+
+      bgPaint.shader = LinearGradient(
+        0f, 0f, 0f, h.toFloat(),
+        intArrayOf(
+          Color.parseColor("#1D3557"),
+          Color.parseColor("#2B4C7E"),
+          Color.parseColor("#2E5A44"),
+          Color.parseColor("#183322")
+        ),
+        floatArrayOf(0f, 0.42f, 0.78f, 1f),
+        Shader.TileMode.CLAMP
+      )
+
+      groundPaint.shader = LinearGradient(
+        0f, h * 0.72f, 0f, h.toFloat(),
+        intArrayOf(
+          Color.parseColor("#38761D"),
+          Color.parseColor("#1E4620")
+        ),
+        null,
+        Shader.TileMode.CLAMP
+      )
+
+      titlePaint.textSize = (w * 0.11f).coerceIn(34f * dp, 68f * dp)
+      percentPaint.textSize = (w * 0.036f).coerceIn(12f * dp, 18f * dp)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+      super.onDraw(canvas)
+      val w = width.toFloat()
+      val h = height.toFloat()
+      if (w <= 0f || h <= 0f) return
+
+      // 1. Background sky & forest depth
+      canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+      // Birch trunks
+      val trunkWidth = (18f * dp)
+      val trunkPositions = listOf(0.11f, 0.25f, 0.42f, 0.66f, 0.84f)
+      trunkPositions.forEachIndexed { idx, frac ->
+        val tx = w * frac
+        treePaint.color = Color.parseColor("#C8D6E5")
+        canvas.drawRect(tx, h * 0.05f, tx + trunkWidth, h * 0.76f, treePaint)
+
+        treePaint.color = Color.parseColor("#475569")
+        for (b in 0..4) {
+          val by = h * (0.14f + b * 0.12f) + (idx % 2) * 8f * dp
+          canvas.drawRect(tx + 2f * dp, by, tx + trunkWidth - 3f * dp, by + 4f * dp, treePaint)
+        }
+
+        foliagePaint.color = if (idx % 2 == 0) {
+          Color.parseColor("#3B7A57")
+        } else {
+          Color.parseColor("#2D6A4F")
+        }
+        canvas.drawRect(tx - 24f * dp, h * 0.03f, tx + trunkWidth + 24f * dp, h * 0.22f, foliagePaint)
+      }
+
+      // Ground
+      canvas.drawRect(0f, h * 0.74f, w, h, groundPaint)
+
+      // Ambient glowing motes
+      val moteCount = 14
+      for (i in 0 until moteCount) {
+        val mx = ((w * ((i * 0.17f + elapsedMs * 0.000015f) % 1f)))
+        val my = (h * (0.20f + ((i * 0.13f) % 0.50f))) + sin(elapsedMs * 0.003 + i).toFloat() * 6f * dp
+        sparkPaint.color = Color.parseColor("#88BAE6FD")
+        canvas.drawCircle(mx, my, 2.2f * dp, sparkPaint)
+      }
+
+      // 2. Center "LOADING" title
+      canvas.drawText("LOADING", w * 0.5f, h * 0.42f, titlePaint)
+
+      // 3. Progress bar at bottom-center (like second reference image)
+      val barWidth = (w * 0.68f).coerceAtLeast(180f * dp)
+      val barHeight = (16f * dp).coerceAtLeast(14f)
+      val barLeft = (w - barWidth) * 0.5f
+      val barTop = h * 0.78f
+      val barRight = barLeft + barWidth
+      val barBottom = barTop + barHeight
+
+      barFramePaint.color = Color.parseColor("#1E293B")
+      barFramePaint.style = Paint.Style.FILL
+      canvas.drawRoundRect(
+        RectF(barLeft - 3f * dp, barTop - 3f * dp, barRight + 3f * dp, barBottom + 3f * dp),
+        8f * dp,
+        8f * dp,
+        barFramePaint
+      )
+
+      barFramePaint.color = Color.parseColor("#94A3B8")
+      barFramePaint.style = Paint.Style.STROKE
+      barFramePaint.strokeWidth = 1.6f * dp
+      canvas.drawRoundRect(
+        RectF(barLeft - 3f * dp, barTop - 3f * dp, barRight + 3f * dp, barBottom + 3f * dp),
+        8f * dp,
+        8f * dp,
+        barFramePaint
+      )
+
+      val fillWidth = (barWidth * progress).coerceAtLeast(0f)
+      if (fillWidth > 0f) {
+        barFillPaint.shader = LinearGradient(
+          barLeft, barTop, barLeft + fillWidth.coerceAtLeast(1f), barBottom,
+          intArrayOf(
+            Color.parseColor("#60A5FA"),
+            Color.parseColor("#E0F2FE"),
+            Color.parseColor("#FFFFFF")
+          ),
+          null,
+          Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(
+          RectF(barLeft, barTop, barLeft + fillWidth, barBottom),
+          6f * dp,
+          6f * dp,
+          barFillPaint
+        )
+        barFillPaint.shader = null
+      }
+
+      // 4. Running chibi character moving along the progress bar
+      val runnerX = (barLeft + fillWidth).coerceIn(barLeft + 10f * dp, barRight - 10f * dp)
+      val stridePhase = (elapsedMs / 95.0)
+      val bounceY = abs(sin(stridePhase)).toFloat() * 4.5f * dp
+      val swing = sin(stridePhase).toFloat() * 9f * dp
+      val runnerBaseY = barTop - 4f * dp - bounceY
+
+      // Motion lines behind runner
+      limbPaint.color = Color.parseColor("#CBD5E1")
+      limbPaint.style = Paint.Style.STROKE
+      limbPaint.strokeWidth = 2f * dp
+      canvas.drawLine(runnerX - 18f * dp, runnerBaseY - 12f * dp, runnerX - 12f * dp, runnerBaseY - 12f * dp, limbPaint)
+      canvas.drawLine(runnerX - 20f * dp, runnerBaseY - 6f * dp, runnerX - 13f * dp, runnerBaseY - 6f * dp, limbPaint)
+
+      // Legs (running stride)
+      limbPaint.color = Color.parseColor("#111827")
+      limbPaint.strokeWidth = 3.5f * dp
+      canvas.drawLine(runnerX - 2f * dp, runnerBaseY - 10f * dp, runnerX - 2f * dp + swing, runnerBaseY, limbPaint)
+      canvas.drawLine(runnerX + 2f * dp, runnerBaseY - 10f * dp, runnerX + 2f * dp - swing, runnerBaseY, limbPaint)
+
+      // Torso (dark outfit)
+      bodyPaint.color = Color.parseColor("#1E293B")
+      canvas.drawRoundRect(
+        RectF(runnerX - 5.5f * dp, runnerBaseY - 21f * dp, runnerX + 5.5f * dp, runnerBaseY - 9f * dp),
+        3f * dp,
+        3f * dp,
+        bodyPaint
+      )
+
+      // Arms (opposite stride)
+      limbPaint.strokeWidth = 2.8f * dp
+      canvas.drawLine(runnerX, runnerBaseY - 19f * dp, runnerX - swing * 0.7f, runnerBaseY - 12f * dp, limbPaint)
+
+      // Head
+      val headCenterY = runnerBaseY - 28f * dp
+      headPaint.color = Color.parseColor("#FDE68A")
+      canvas.drawCircle(runnerX, headCenterY, 8.2f * dp, headPaint)
+
+      // Fluffy dark hair
+      hairPaint.color = Color.parseColor("#111827")
+      canvas.drawArc(
+        RectF(runnerX - 9f * dp, headCenterY - 9.5f * dp, runnerX + 9f * dp, headCenterY + 2f * dp),
+        175f,
+        195f,
+        true,
+        hairPaint
+      )
+
+      // Eyes
+      eyePaint.color = Color.parseColor("#111827")
+      canvas.drawCircle(runnerX + 2f * dp, headCenterY + 1f * dp, 1.4f * dp, eyePaint)
+      canvas.drawCircle(runnerX + 6f * dp, headCenterY + 1f * dp, 1.4f * dp, eyePaint)
+
+      // 5. Percentage text below bar
+      val pct = (progress * 100f).toInt().coerceIn(0, 100)
+      canvas.drawText("$pct%", w * 0.5f, barBottom + 20f * dp, percentPaint)
     }
   }
 
@@ -721,6 +1025,16 @@ class OverlayService : Service() {
     isAutomationLocked = false
     handler.removeCallbacks(monitorRunnable)
     val wm = windowManager
+
+    val loading = loadingOverlayView
+    if (wm != null && loading != null && isLoadingOverlayAdded) {
+      try {
+        wm.removeView(loading)
+      } catch (_: Exception) {
+      }
+    }
+    isLoadingOverlayAdded = false
+    loadingOverlayView = null
 
     val large = overlayView
     if (wm != null && large != null && isOverlayAdded) {
