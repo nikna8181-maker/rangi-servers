@@ -9,7 +9,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
@@ -143,12 +142,12 @@ class OverlayService : Service() {
           showRankButton()
         }
       } else {
+        // Immediately hide everything when leaving Minecraft
+        isAutomationLocked = false
+        hideLoadingOverlay()
         hideLargeOverlay()
         hideBubble()
         hideRankButton()
-        if (!isAutomationLocked) {
-          hideLoadingOverlay()
-        }
       }
       handler.postDelayed(this, 100L)
     }
@@ -220,7 +219,8 @@ class OverlayService : Service() {
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
           WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+          WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
         PixelFormat.TRANSLUCENT
       ).apply {
         gravity = Gravity.TOP or Gravity.START
@@ -462,8 +462,8 @@ class OverlayService : Service() {
   }
 
   /**
-   * Full-screen loading view with birch-forest atmosphere, "LOADING" title,
-   * slow 90-second progress bar (0% -> 100%), and a running character on top.
+   * Clean full-screen waiting view with forest background, "LOADING" title,
+   * and a slow 90-second progress bar (0% -> 100%) without a running character.
    */
   private class LoadingScreenView(context: Context, private val dp: Float) : View(context) {
     private var progress: Float = 0f
@@ -488,23 +488,6 @@ class OverlayService : Service() {
     private val barFramePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val barFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val hairPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val limbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    init {
-      isClickable = true
-      isFocusable = true
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-      // Absorb all touches during loading so accidental screen taps are blocked
-      return true
-    }
 
     fun updateProgress(newProgress: Float, newElapsedMs: Long) {
       progress = newProgress.coerceIn(0f, 1f)
@@ -548,10 +531,8 @@ class OverlayService : Service() {
       val h = height.toFloat()
       if (w <= 0f || h <= 0f) return
 
-      // 1. Background sky & forest depth
       canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-      // Birch trunks
       val trunkWidth = (18f * dp)
       val trunkPositions = listOf(0.11f, 0.25f, 0.42f, 0.66f, 0.84f)
       trunkPositions.forEachIndexed { idx, frac ->
@@ -573,10 +554,8 @@ class OverlayService : Service() {
         canvas.drawRect(tx - 24f * dp, h * 0.03f, tx + trunkWidth + 24f * dp, h * 0.22f, foliagePaint)
       }
 
-      // Ground
       canvas.drawRect(0f, h * 0.74f, w, h, groundPaint)
 
-      // Ambient glowing motes
       val moteCount = 14
       for (i in 0 until moteCount) {
         val mx = ((w * ((i * 0.17f + elapsedMs * 0.000015f) % 1f)))
@@ -585,10 +564,8 @@ class OverlayService : Service() {
         canvas.drawCircle(mx, my, 2.2f * dp, sparkPaint)
       }
 
-      // 2. Center "LOADING" title
       canvas.drawText("LOADING", w * 0.5f, h * 0.42f, titlePaint)
 
-      // 3. Progress bar at bottom-center (like second reference image)
       val barWidth = (w * 0.68f).coerceAtLeast(180f * dp)
       val barHeight = (16f * dp).coerceAtLeast(14f)
       val barLeft = (w - barWidth) * 0.5f
@@ -636,60 +613,6 @@ class OverlayService : Service() {
         barFillPaint.shader = null
       }
 
-      // 4. Running chibi character moving along the progress bar
-      val runnerX = (barLeft + fillWidth).coerceIn(barLeft + 10f * dp, barRight - 10f * dp)
-      val stridePhase = (elapsedMs / 95.0)
-      val bounceY = abs(sin(stridePhase)).toFloat() * 4.5f * dp
-      val swing = sin(stridePhase).toFloat() * 9f * dp
-      val runnerBaseY = barTop - 4f * dp - bounceY
-
-      // Motion lines behind runner
-      limbPaint.color = Color.parseColor("#CBD5E1")
-      limbPaint.style = Paint.Style.STROKE
-      limbPaint.strokeWidth = 2f * dp
-      canvas.drawLine(runnerX - 18f * dp, runnerBaseY - 12f * dp, runnerX - 12f * dp, runnerBaseY - 12f * dp, limbPaint)
-      canvas.drawLine(runnerX - 20f * dp, runnerBaseY - 6f * dp, runnerX - 13f * dp, runnerBaseY - 6f * dp, limbPaint)
-
-      // Legs (running stride)
-      limbPaint.color = Color.parseColor("#111827")
-      limbPaint.strokeWidth = 3.5f * dp
-      canvas.drawLine(runnerX - 2f * dp, runnerBaseY - 10f * dp, runnerX - 2f * dp + swing, runnerBaseY, limbPaint)
-      canvas.drawLine(runnerX + 2f * dp, runnerBaseY - 10f * dp, runnerX + 2f * dp - swing, runnerBaseY, limbPaint)
-
-      // Torso (dark outfit)
-      bodyPaint.color = Color.parseColor("#1E293B")
-      canvas.drawRoundRect(
-        RectF(runnerX - 5.5f * dp, runnerBaseY - 21f * dp, runnerX + 5.5f * dp, runnerBaseY - 9f * dp),
-        3f * dp,
-        3f * dp,
-        bodyPaint
-      )
-
-      // Arms (opposite stride)
-      limbPaint.strokeWidth = 2.8f * dp
-      canvas.drawLine(runnerX, runnerBaseY - 19f * dp, runnerX - swing * 0.7f, runnerBaseY - 12f * dp, limbPaint)
-
-      // Head
-      val headCenterY = runnerBaseY - 28f * dp
-      headPaint.color = Color.parseColor("#FDE68A")
-      canvas.drawCircle(runnerX, headCenterY, 8.2f * dp, headPaint)
-
-      // Fluffy dark hair
-      hairPaint.color = Color.parseColor("#111827")
-      canvas.drawArc(
-        RectF(runnerX - 9f * dp, headCenterY - 9.5f * dp, runnerX + 9f * dp, headCenterY + 2f * dp),
-        175f,
-        195f,
-        true,
-        hairPaint
-      )
-
-      // Eyes
-      eyePaint.color = Color.parseColor("#111827")
-      canvas.drawCircle(runnerX + 2f * dp, headCenterY + 1f * dp, 1.4f * dp, eyePaint)
-      canvas.drawCircle(runnerX + 6f * dp, headCenterY + 1f * dp, 1.4f * dp, eyePaint)
-
-      // 5. Percentage text below bar
       val pct = (progress * 100f).toInt().coerceIn(0, 100)
       canvas.drawText("$pct%", w * 0.5f, barBottom + 20f * dp, percentPaint)
     }
