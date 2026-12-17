@@ -41,7 +41,7 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    // Triggered strictly by explicit button tap
+    // Triggered strictly by explicit user button tap
   }
 
   override fun onInterrupt() {
@@ -55,43 +55,21 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Public API
+  // Public API — starts only when user taps the button, waits 1.5s first
   // ---------------------------------------------------------------------------
 
   fun isReadyInServer(): Boolean {
-    val root = rootInActiveWindow ?: return false
-    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return false
-    val text = collectAllText(root).lowercase()
-
-    // Reject loading screens, main menu, and non-gameplay menus
-    val isLoadingOrMenu =
-      text.contains("loading") ||
-      text.contains("generating world") ||
-      text.contains("building terrain") ||
-      text.contains("dressing room") ||
-      text.contains("marketplace") ||
-      text.contains("achievements") ||
-      (text.contains("play") && text.contains("settings") && !text.contains("chat"))
-
-    if (isLoadingOrMenu) return false
-
-    // Confirm active world/server UI or chat/email controls are present
-    val hasGameplaySignal =
-      text.contains("chat") ||
-      text.contains("exit") ||
-      text.contains("survival") ||
-      text.contains("creative") ||
-      text.contains("submit") ||
-      text.contains("почту") ||
-      findMinecraftEditableNodes().isNotEmpty()
-
-    return hasGameplaySignal
+    val root = rootInActiveWindow
+    if (root != null) {
+      val pkg = root.packageName?.toString()
+      if (!pkg.isNullOrEmpty() && pkg != MINECRAFT_PACKAGE) {
+        return false
+      }
+    }
+    return true
   }
 
   fun start(startDelayMs: Long = 1500L): Boolean {
-    if (!isReadyInServer()) {
-      return false
-    }
     if (isRunning) {
       stop()
     }
@@ -130,7 +108,8 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Sequence
+  // Sequence:
+  // wait 1.5s -> chat -> /addemail -> send -> email1 -> email2 -> submit -> done
   // ---------------------------------------------------------------------------
 
   private fun buildFullSequence(startDelayMs: Long) {
@@ -276,19 +255,6 @@ class MinecraftAutoService : AccessibilityService() {
       } catch (_: Exception) {
       }
     }, 180L)
-  }
-
-  private fun collectAllText(node: AccessibilityNodeInfo): String {
-    val sb = StringBuilder()
-    val t = node.text?.toString()
-    val d = node.contentDescription?.toString()
-    if (!t.isNullOrBlank()) sb.append(t).append(' ')
-    if (!d.isNullOrBlank()) sb.append(d).append(' ')
-    for (i in 0 until node.childCount) {
-      val child = node.getChild(i) ?: continue
-      sb.append(collectAllText(child)).append(' ')
-    }
-    return sb.toString()
   }
 
   private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
