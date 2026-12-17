@@ -1,750 +1,414 @@
 package com.rangi.servers
 
-import android.app.Service
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Context
-import android.content.Intent
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Path
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
-import android.text.Editable
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.TextWatcher
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
+import android.util.DisplayMetrics
+import android.util.Log
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
-import kotlin.math.abs
-import kotlin.random.Random
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 
-class OverlayService : Service() {
+class MinecraftAutoService : AccessibilityService() {
 
-  private var windowManager: WindowManager? = null
-  private var overlayView: View? = null
-  private var overlayParams: WindowManager.LayoutParams? = null
-  private var contentTextView: TextView? = null
-  private var isOverlayAdded = false
-
-  private var rankButtonView: Button? = null
-  private var rankButtonParams: WindowManager.LayoutParams? = null
-  private var isRankButtonAdded = false
-
-  private var bubbleView: View? = null
-  private var bubbleParams: WindowManager.LayoutParams? = null
-  private var isBubbleAdded = false
-
-  private var isMinimizedToBubble = false
-  private var isAutomationLocked = false
-  private var detectedPlayerName: String = ""
-  private var selectedRank: String = ""
-  private var currentInputText: String = ""
-  private var lastForegroundPackage: String? = null
-  private var lastEventTimestamp: Long = 0L
-  private var dotStep = 0
-
-  // 3-second hide timer when entering Minecraft
-  private var wasMinecraftInForeground = false
-  private var hasEvaluatedInitialState = false
-  private var buttonUnlockAtMillis = 0L
-  private val enterMinecraftHideDurationMs = 3000L
-
-  private val handler = Handler(Looper.getMainLooper())
-  private val targetMinecraftPackage = "com.mojang.minecraftpe"
-
-  private val colors: Map<Char, Int> = mapOf(
-    '0' to Color.BLACK,
-    '1' to Color.parseColor("#0000AA"),
-    '2' to Color.parseColor("#00AA00"),
-    '3' to Color.parseColor("#00AAAA"),
-    '4' to Color.parseColor("#AA0000"),
-    '5' to Color.parseColor("#AA00AA"),
-    '6' to Color.parseColor("#FFAA00"),
-    '7' to Color.parseColor("#AAAAAA"),
-    '8' to Color.parseColor("#555555"),
-    '9' to Color.parseColor("#5555FF"),
-    'a' to Color.parseColor("#55FF55"),
-    'b' to Color.parseColor("#55FFFF"),
-    'c' to Color.parseColor("#FF5555"),
-    'd' to Color.parseColor("#FF55FF"),
-    'e' to Color.parseColor("#FFFF55"),
-    'f' to Color.WHITE
+  private class Step(
+    val name: String,
+    val delayMs: Long,
+    val action: (done: () -> Unit) -> Unit
   )
 
-  private val rankColorMap: Map<String, Int> by lazy {
-    Ranks.list.associate { it.name to it.color }
+  private val handler = Handler(Looper.getMainLooper())
+  private val steps = ArrayList<Step>()
+  private var runId = 0
+
+  @Volatile
+  var isRunning = false
+    private set
+
+  var onStatus: ((String) -> Unit)? = null
+
+  private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+
+  override fun onServiceConnected() {
+    super.onServiceConnected()
+    instance = this
+    isRunning = false
   }
 
-  private val monitorRunnable = object : Runnable {
-    override fun run() {
-      dotStep = (dotStep + 1) % 3
-      val now = System.currentTimeMillis()
-      val onMinecraft = isMinecraftInForeground()
-
-      if (onMinecraft && (!wasMinecraftInForeground || !hasEvaluatedInitialState)) {
-        buttonUnlockAtMillis = now + enterMinecraftHideDurationMs
-      }
-      wasMinecraftInForeground = onMinecraft
-      hasEvaluatedInitialState = true
-
-      if (onMinecraft) {
-        refreshFormattedText()
-        refreshRankButtonStyle()
-        val running = isAutomationLocked || (MinecraftAutoService.instance?.isRunning == true)
-        if (running || isMinimizedToBubble) {
-          hideLargeOverlay()
-          showBubble()
-        } else {
-          hideBubble()
-          showLargeOverlay()
-        }
-
-        if (now < buttonUnlockAtMillis) {
-          hideRankButton()
-        } else {
-          showRankButton()
-        }
-      } else {
-        hideLargeOverlay()
-        hideBubble()
-        hideRankButton()
-      }
-      handler.postDelayed(this, 200L)
-    }
+  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+    // Triggered strictly by explicit user button tap
   }
 
-  override fun onBind(intent: Intent?): IBinder? = null
-
-  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (windowManager == null) {
-      windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    }
-
-    wasMinecraftInForeground = false
-    hasEvaluatedInitialState = false
-    buttonUnlockAtMillis = 0L
-
-    val dp = resources.displayMetrics.density
-
-    if (overlayView == null) {
-      overlayView = buildLargeOverlay(dp)
-      overlayParams = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-        PixelFormat.TRANSLUCENT
-      ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        x = (10 * dp).toInt()
-        y = (18 * dp).toInt()
-      }
-    }
-
-    if (rankButtonView == null) {
-      rankButtonView = buildStandaloneRankButton(dp)
-      rankButtonParams = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-        PixelFormat.TRANSLUCENT
-      ).apply {
-        gravity = Gravity.TOP or Gravity.END
-        x = (16 * dp).toInt()
-        y = (14 * dp).toInt()
-      }
-    }
-
-    if (bubbleView == null) {
-      bubbleView = buildFloatingBubble(dp)
-      bubbleParams = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-        PixelFormat.TRANSLUCENT
-      ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        x = (16 * dp).toInt()
-        y = (140 * dp).toInt()
-      }
-    }
-
-    handler.removeCallbacks(monitorRunnable)
-    handler.post(monitorRunnable)
-    return START_STICKY
-  }
-
-  private fun isMinecraftInForeground(): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
-    val usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-      ?: return false
-
-    val endTime = System.currentTimeMillis()
-    val beginTime = if (lastEventTimestamp > 0L) {
-      (lastEventTimestamp - 2000L).coerceAtLeast(endTime - 60_000L)
-    } else {
-      endTime - 60_000L
-    }
-
-    try {
-      val events = usageStatsManager.queryEvents(beginTime, endTime)
-      val event = UsageEvents.Event()
-      while (events.hasNextEvent()) {
-        events.getNextEvent(event)
-        if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-          lastForegroundPackage = event.packageName
-          if (event.timeStamp > lastEventTimestamp) {
-            lastEventTimestamp = event.timeStamp
-          }
-        }
-      }
-    } catch (_: Exception) {
-    }
-
-    if (lastForegroundPackage != null) {
-      return lastForegroundPackage == targetMinecraftPackage
-    }
-
-    val stats = usageStatsManager.queryUsageStats(
-      UsageStatsManager.INTERVAL_DAILY,
-      endTime - 60_000L,
-      endTime
-    )
-    if (stats.isNullOrEmpty()) return false
-    val recentPkg = stats.maxByOrNull { it.lastTimeUsed }?.packageName
-    return recentPkg == targetMinecraftPackage
-  }
-
-  private fun showLargeOverlay() {
-    if (isAutomationLocked) return
-    val wm = windowManager ?: return
-    val view = overlayView ?: return
-    val params = overlayParams ?: return
-
-    view.visibility = View.VISIBLE
-    if (!isOverlayAdded) {
-      try {
-        wm.addView(view, params)
-        isOverlayAdded = true
-      } catch (_: Exception) {
-      }
-    }
-  }
-
-  private fun hideLargeOverlay() {
-    val view = overlayView
-    if (view != null && view.visibility != View.GONE) {
-      view.visibility = View.GONE
-    }
-  }
-
-  private fun showRankButton() {
-    if (System.currentTimeMillis() < buttonUnlockAtMillis) {
-      hideRankButton()
-      return
-    }
-    val wm = windowManager ?: return
-    val view = rankButtonView ?: return
-    val params = rankButtonParams ?: return
-
-    view.visibility = View.VISIBLE
-    if (!isRankButtonAdded) {
-      try {
-        wm.addView(view, params)
-        isRankButtonAdded = true
-      } catch (_: Exception) {
-      }
-    }
-  }
-
-  private fun hideRankButton() {
-    val view = rankButtonView
-    if (view != null && view.visibility != View.GONE) {
-      view.visibility = View.GONE
-    }
-  }
-
-  private fun showBubble() {
-    val wm = windowManager ?: return
-    val view = bubbleView ?: return
-    val params = bubbleParams ?: return
-
-    view.visibility = View.VISIBLE
-    if (!isBubbleAdded) {
-      try {
-        wm.addView(view, params)
-        isBubbleAdded = true
-      } catch (_: Exception) {
-      }
-    }
-  }
-
-  private fun hideBubble() {
-    val view = bubbleView
-    if (view != null && view.visibility != View.GONE) {
-      view.visibility = View.GONE
-    }
-  }
-
-  private fun refreshRankButtonStyle() {
-    val btn = rankButtonView ?: return
-    val dp = resources.displayMetrics.density
-    val service = MinecraftAutoService.instance
-    val active = isAutomationLocked || (service?.isRunning == true)
-
-    btn.text = if (active) "Остановить" else "Перейти к следующему рангу"
-    btn.alpha = 1.0f
-    btn.background = GradientDrawable().apply {
-      setColor(
-        if (active) Color.parseColor("#DC2626") else Color.parseColor("#1D4ED8")
-      )
-      cornerRadius = 8f * dp
-      setStroke(
-        (1.5f * dp).toInt(),
-        if (active) Color.parseColor("#FCA5A5") else Color.parseColor("#60A5FA")
-      )
-    }
-  }
-
-  private fun buildStandaloneRankButton(dp: Float): Button {
-    return Button(this).apply {
-      text = "Перейти к следующему рангу"
-      textSize = 10f
-      setTextColor(Color.WHITE)
-      typeface = Typeface.DEFAULT_BOLD
-      isAllCaps = false
-      minHeight = 0
-      minimumHeight = 0
-      minWidth = 0
-      minimumWidth = 0
-      setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
-      background = GradientDrawable().apply {
-        setColor(Color.parseColor("#1D4ED8"))
-        cornerRadius = 8f * dp
-        setStroke((1.5f * dp).toInt(), Color.parseColor("#60A5FA"))
-      }
-      setOnClickListener {
-        if (System.currentTimeMillis() < buttonUnlockAtMillis) {
-          return@setOnClickListener
-        }
-        val service = MinecraftAutoService.instance ?: return@setOnClickListener
-        if (service.isRunning) {
-          service.stop()
-          isAutomationLocked = false
-          isMinimizedToBubble = false
-          hideBubble()
-          refreshFormattedText()
-          showLargeOverlay()
-          refreshRankButtonStyle()
-        } else {
-          isAutomationLocked = true
-          isMinimizedToBubble = true
-          hideLargeOverlay()
-          showBubble()
-          refreshRankButtonStyle()
-
-          service.onStatus = { status ->
-            if (status == "Completed" || status == "Stopped") {
-              handler.postDelayed({
-                isAutomationLocked = false
-                isMinimizedToBubble = false
-                hideBubble()
-                refreshFormattedText()
-                showLargeOverlay()
-                refreshRankButtonStyle()
-              }, 350L)
-            }
-          }
-          val started = service.start(startDelayMs = 1500L)
-          if (!started) {
-            isAutomationLocked = false
-            isMinimizedToBubble = false
-            hideBubble()
-            showLargeOverlay()
-            refreshRankButtonStyle()
-          }
-        }
-      }
-    }
-  }
-
-  private fun currentDots(): String = when (dotStep) {
-    0 -> "."
-    1 -> ".."
-    else -> "..."
-  }
-
-  private fun applyAnimatedDots(text: String): String {
-    val dots = currentDots()
-    return text
-      .replace("Проверка аккаунта...", "Проверка аккаунта$dots")
-      .replace("ожидание ...", "ожидание $dots")
-      .replace("ожидающий ...", "ожидающий $dots")
-  }
-
-  private fun formatRankSlotLine(rank: String): String {
-    val clean = rank.trim()
-    val displayValue = if (clean.isEmpty()) "[          ]" else "[ $clean ]"
-    return "▸ Выбранный ранг: $displayValue"
-  }
-
-  private fun formatCodeSlotLine(code: String): String {
-    val clean = code.trim()
-    val displayValue = if (clean.isEmpty()) "[          ]" else "[ $clean ]"
-    return "▸ Вставьте код сюда: $displayValue"
-  }
-
-  private fun refreshFormattedText() {
-    detectedPlayerName = readPlayerNameFromPrefs()
-    selectedRank = readSelectedRankFromPrefs()
-
-    val raw = Config.buildMainOverlayText(detectedPlayerName, currentInputText, selectedRank)
-    val animated = applyAnimatedDots(raw)
-
-    val rankLine = formatRankSlotLine(selectedRank)
-    val codeLine = formatCodeSlotLine(currentInputText)
-
-    val updatedText = if (animated.contains("▸ Вставьте код сюда:")) {
-      animated.replace(
-        Regex("▸ Вставьте код сюда:.*"),
-        "$rankLine\n$codeLine"
-      )
-    } else {
-      "$animated\n$rankLine\n$codeLine"
-    }
-
-    val formatted = SpannableStringBuilder(formatText(updatedText))
-    val rankColor = rankColorMap[selectedRank.trim()]
-    if (rankColor != null && selectedRank.trim().isNotEmpty()) {
-      val rankStart = formatted.indexOf(selectedRank.trim())
-      if (rankStart >= 0) {
-        formatted.setSpan(
-          ForegroundColorSpan(rankColor),
-          rankStart,
-          rankStart + selectedRank.trim().length,
-          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
-        formatted.setSpan(
-          StyleSpan(Typeface.BOLD),
-          rankStart,
-          rankStart + selectedRank.trim().length,
-          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
-      }
-    }
-
-    contentTextView?.text = formatted
-  }
-
-  private fun buildFloatingBubble(dp: Float): View {
-    val sizePx = (48 * dp).toInt()
-    val bubble = TextView(this).apply {
-      text = "MC"
-      setTextColor(Color.WHITE)
-      textSize = 13f
-      typeface = Typeface.DEFAULT_BOLD
-      gravity = Gravity.CENTER
-      layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
-      background = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(Color.parseColor("#E61A1429"))
-        setStroke((2f * dp).toInt(), Color.parseColor("#7C4DFF"))
-      }
-    }
-
-    var initialX = 0
-    var initialY = 0
-    var initialTouchX = 0f
-    var initialTouchY = 0f
-    var moved = false
-
-    bubble.setOnTouchListener { v, event ->
-      val params = bubbleParams ?: return@setOnTouchListener false
-      val wm = windowManager ?: return@setOnTouchListener false
-      when (event.action) {
-        MotionEvent.ACTION_DOWN -> {
-          initialX = params.x
-          initialY = params.y
-          initialTouchX = event.rawX
-          initialTouchY = event.rawY
-          moved = false
-          true
-        }
-        MotionEvent.ACTION_MOVE -> {
-          val dx = (event.rawX - initialTouchX).toInt()
-          val dy = (event.rawY - initialTouchY).toInt()
-          if (abs(dx) > 8 || abs(dy) > 8) {
-            moved = true
-          }
-          params.x = initialX + dx
-          params.y = initialY + dy
-          try {
-            if (isBubbleAdded) {
-              wm.updateViewLayout(v, params)
-            }
-          } catch (_: Exception) {
-          }
-          true
-        }
-        MotionEvent.ACTION_UP -> {
-          if (!moved && !isAutomationLocked && MinecraftAutoService.instance?.isRunning != true) {
-            isMinimizedToBubble = false
-            hideBubble()
-            refreshFormattedText()
-            showLargeOverlay()
-          }
-          true
-        }
-        else -> false
-      }
-    }
-
-    return bubble
-  }
-
-  private fun buildLargeOverlay(dp: Float): View {
-    val rootFrame = FrameLayout(this)
-
-    val container = LinearLayout(this)
-    container.orientation = LinearLayout.VERTICAL
-    val padH = (8 * dp).toInt()
-    val padV = (6 * dp).toInt()
-    container.setPadding(padH, padV, padH, padV)
-    container.background = GradientDrawable().apply {
-      setColor(Color.parseColor("#E6101218"))
-      cornerRadius = 12f * dp
-      setStroke((1.5f * dp).toInt(), Color.parseColor("#7C4DFF"))
-    }
-
-    val closeBtn = TextView(this)
-    closeBtn.text = "✕"
-    closeBtn.setTextColor(Color.parseColor("#FF5555"))
-    closeBtn.textSize = 12f
-    closeBtn.typeface = Typeface.DEFAULT_BOLD
-    closeBtn.gravity = Gravity.END
-    val btnPad = (1 * dp).toInt()
-    closeBtn.setPadding(btnPad, 0, btnPad, btnPad)
-    closeBtn.setOnClickListener {
-      isMinimizedToBubble = true
-      hideLargeOverlay()
-      if (isMinecraftInForeground()) {
-        showBubble()
-      }
-    }
-    container.addView(closeBtn)
-
-    val tv = TextView(this).apply {
-      textSize = 8.8f
-      typeface = Typeface.MONOSPACE
-      setLineSpacing(0f, 1.05f)
-      maxWidth = (285 * dp).toInt()
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      )
-    }
-    contentTextView = tv
-    container.addView(tv)
-
-    val inputBox = EditText(this)
-    inputBox.hint = "Enter code..."
-    inputBox.setHintTextColor(Color.parseColor("#8888AA"))
-    inputBox.setTextColor(Color.WHITE)
-    inputBox.textSize = 9.5f
-    inputBox.typeface = Typeface.MONOSPACE
-    inputBox.setBackgroundColor(Color.parseColor("#26FFFFFF"))
-    val inputPad = (4 * dp).toInt()
-    inputBox.setPadding(inputPad, inputPad, inputPad, inputPad)
-    val inputLp = LinearLayout.LayoutParams(
-      LinearLayout.LayoutParams.MATCH_PARENT,
-      LinearLayout.LayoutParams.WRAP_CONTENT
-    ).apply {
-      topMargin = (4 * dp).toInt()
-    }
-    inputBox.layoutParams = inputLp
-    inputBox.addTextChangedListener(object : TextWatcher {
-      override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-      override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-        currentInputText = s?.toString() ?: ""
-        refreshFormattedText()
-      }
-      override fun afterTextChanged(s: Editable?) {}
-    })
-    container.addView(inputBox)
-
-    val snowOverlay = SnowOverlayView(this, dp).apply {
-      layoutParams = FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.MATCH_PARENT,
-        FrameLayout.LayoutParams.MATCH_PARENT
-      )
-    }
-
-    rootFrame.addView(container)
-    rootFrame.addView(snowOverlay)
-
-    return rootFrame
-  }
-
-  private class SnowOverlayView(context: Context, private val dp: Float) : View(context) {
-    private data class Flake(
-      var x: Float,
-      var y: Float,
-      val radius: Float,
-      val speedY: Float,
-      val driftX: Float,
-      val alpha: Int
-    )
-
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = Color.WHITE
-      style = Paint.Style.FILL
-    }
-    private val flakes = mutableListOf<Flake>()
-    private var initialized = false
-
-    private fun initFlakes(w: Int, h: Int) {
-      flakes.clear()
-      val count = 18
-      for (i in 0 until count) {
-        flakes.add(
-          Flake(
-            x = Random.nextFloat() * w.coerceAtLeast(1),
-            y = Random.nextFloat() * h.coerceAtLeast(1),
-            radius = (1.2f + Random.nextFloat() * 1.8f) * dp,
-            speedY = (0.7f + Random.nextFloat() * 1.4f) * dp,
-            driftX = (-0.35f + Random.nextFloat() * 0.7f) * dp,
-            alpha = Random.nextInt(90, 210)
-          )
-        )
-      }
-      initialized = true
-    }
-
-    override fun onDraw(canvas: Canvas) {
-      super.onDraw(canvas)
-      if (width <= 0 || height <= 0) return
-      if (!initialized) {
-        initFlakes(width, height)
-      }
-
-      for (flake in flakes) {
-        flake.y += flake.speedY
-        flake.x += flake.driftX
-        if (flake.y > height) {
-          flake.y = -flake.radius * 2
-          flake.x = Random.nextFloat() * width
-        }
-        if (flake.x < 0) flake.x = width.toFloat()
-        if (flake.x > width) flake.x = 0f
-
-        paint.alpha = flake.alpha
-        canvas.drawCircle(flake.x, flake.y, flake.radius, paint)
-      }
-
-      postInvalidateOnAnimation()
-    }
-  }
-
-  private fun formatText(raw: String): CharSequence {
-    val out = SpannableStringBuilder()
-    var color = Color.WHITE
-    var bold = false
-    var idx = 0
-
-    while (idx < raw.length) {
-      if (raw[idx] == '§' && idx + 1 < raw.length) {
-        val code = raw[idx + 1].lowercaseChar()
-        if (colors.containsKey(code)) {
-          color = colors[code] ?: Color.WHITE
-          bold = false
-        } else if (code == 'l') {
-          bold = true
-        } else if (code == 'r') {
-          color = Color.WHITE
-          bold = false
-        }
-        idx += 2
-      } else {
-        val start = out.length
-        out.append(raw[idx])
-        val end = out.length
-        out.setSpan(ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        if (bold) {
-          out.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        idx += 1
-      }
-    }
-    return out
-  }
-
-  private fun readPlayerNameFromPrefs(): String {
-    return getSharedPreferences("mc_prefs", Context.MODE_PRIVATE)
-      .getString("manual_player_name", "")
-      ?.trim()
-      ?: ""
-  }
-
-  private fun readSelectedRankFromPrefs(): String {
-    val prefs = getSharedPreferences("mc_prefs", Context.MODE_PRIVATE)
-    val rankIndex = prefs.getInt("manual_player_rank", -1)
-    if (rankIndex in Ranks.list.indices) {
-      return Ranks.list[rankIndex].name
-    }
-    return ""
+  override fun onInterrupt() {
+    stop()
   }
 
   override fun onDestroy() {
-    isAutomationLocked = false
-    handler.removeCallbacks(monitorRunnable)
-    val wm = windowManager
-
-    val large = overlayView
-    if (wm != null && large != null && isOverlayAdded) {
-      try {
-        wm.removeView(large)
-      } catch (_: Exception) {
-      }
-    }
-    isOverlayAdded = false
-    overlayView = null
-
-    val rankBtn = rankButtonView
-    if (wm != null && rankBtn != null && isRankButtonAdded) {
-      try {
-        wm.removeView(rankBtn)
-      } catch (_: Exception) {
-      }
-    }
-    isRankButtonAdded = false
-    rankButtonView = null
-
-    val bubble = bubbleView
-    if (wm != null && bubble != null && isBubbleAdded) {
-      try {
-        wm.removeView(bubble)
-      } catch (_: Exception) {
-      }
-    }
-    isBubbleAdded = false
-    bubbleView = null
+    stop()
+    if (instance === this) instance = null
     super.onDestroy()
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public API
+  // ---------------------------------------------------------------------------
+
+  fun isActuallyInServer(): Boolean {
+    val root = rootInActiveWindow ?: return false
+    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return false
+
+    val screenText = collectAllText(root).lowercase()
+
+    val isMainMenuOrLobby =
+      (screenText.contains("play") && screenText.contains("settings")) ||
+      screenText.contains("marketplace") ||
+      screenText.contains("dressing room") ||
+      screenText.contains("sign in") ||
+      screenText.contains("worlds") ||
+      screenText.contains("friends") ||
+      screenText.contains("servers") ||
+      screenText.contains("add server") ||
+      screenText.contains("join server") ||
+      screenText.contains("loading") ||
+      screenText.contains("generating world") ||
+      screenText.contains("building terrain")
+
+    return !isMainMenuOrLobby
+  }
+
+  fun isReadyInServer(): Boolean = isActuallyInServer()
+
+  fun start(startDelayMs: Long = 1500L): Boolean {
+    if (!isActuallyInServer()) {
+      return false
+    }
+    if (isRunning) {
+      stop()
+    }
+
+    runId++
+    steps.clear()
+    isRunning = true
+
+    buildFullSequence(startDelayMs)
+    report("Started")
+    runNext(runId)
+    return true
+  }
+
+  fun stop() {
+    runId++
+    handler.removeCallbacksAndMessages(null)
+    steps.clear()
+    isRunning = false
+    report("Stopped")
+  }
+
+  fun resetEmailLock() {
+    // Kept for compatibility
+  }
+
+  fun setPoint(key: String, xFraction: Float, yFraction: Float) {
+    prefs.edit()
+      .putFloat(key + "_x", xFraction)
+      .putFloat(key + "_y", yFraction)
+      .apply()
+  }
+
+  fun resetPoints() {
+    prefs.edit().clear().apply()
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sequence:
+  // wait 1.5s -> chat -> /addemail -> send -> email1 -> email2 -> submit -> done
+  // ---------------------------------------------------------------------------
+
+  private fun buildFullSequence(startDelayMs: Long) {
+    steps.clear()
+
+    steps.add(waitStep("wait 1.5s after user tap", startDelayMs))
+
+    steps.add(tapStep("open chat", 100L, CHAT_ICON))
+    steps.add(waitStep("wait 1s after chat open", ONE_SECOND_MS))
+
+    steps.add(
+      Step("write /addemail", 120L) { done ->
+        fillFieldDirectly(fieldIndex = 0, text = CHAT_COMMAND, fallbackKey = CHAT_INPUT) {
+          dismissKeyboardSafely()
+          done()
+        }
+      }
+    )
+    steps.add(waitStep("wait 1s after /addemail", ONE_SECOND_MS))
+
+    steps.add(tapStep("tap send button", 150L, SEND_ARROW))
+    steps.add(waitStep("wait 1.5s for email dialog", STEP_PAUSE_MS))
+
+    steps.add(
+      Step("fill first email box", 150L) { done ->
+        fillFieldDirectly(fieldIndex = 0, text = TARGET_EMAIL, fallbackKey = EMAIL_FIRST) {
+          dismissKeyboardSafely()
+          done()
+        }
+      }
+    )
+    steps.add(waitStep("wait 1.5s after first email", STEP_PAUSE_MS))
+
+    steps.add(
+      Step("tap and fill second email box", 150L) { done ->
+        tapAt(point(EMAIL_SECOND)) {
+          handler.postDelayed({
+            val editables = findMinecraftEditableNodes()
+            val targetNode = if (editables.size >= 2) {
+              editables[1]
+            } else if (editables.isNotEmpty()) {
+              editables[0]
+            } else {
+              null
+            }
+            if (targetNode != null) {
+              setNodeText(targetNode, TARGET_EMAIL)
+            }
+            dismissKeyboardSafely()
+            done()
+          }, 200L)
+        }
+      }
+    )
+    steps.add(waitStep("wait 1.5s after second email", STEP_PAUSE_MS))
+
+    steps.add(tapStep("tap final submit", 150L, SUBMIT_BUTTON))
+    steps.add(waitStep("wait 1.5s after submit", STEP_PAUSE_MS))
+  }
+
+  private fun runNext(id: Int) {
+    if (id != runId) return
+    if (steps.isEmpty()) {
+      isRunning = false
+      report("Completed")
+      return
+    }
+    val step = steps.removeAt(0)
+
+    handler.postDelayed({
+      if (id != runId) return@postDelayed
+      try {
+        step.action {
+          if (id == runId) {
+            runNext(id)
+          }
+        }
+      } catch (e: Exception) {
+        Log.e(TAG, "Step error: " + step.name, e)
+        if (id == runId) {
+          runNext(id)
+        }
+      }
+    }, step.delayMs)
+  }
+
+  private fun report(message: String) {
+    Log.i(TAG, message)
+    handler.post {
+      onStatus?.invoke(message)
+    }
+  }
+
+  private fun waitStep(name: String, delayMs: Long): Step {
+    return Step(name, delayMs) { done ->
+      done()
+    }
+  }
+
+  private fun tapStep(name: String, delayMs: Long, key: String): Step {
+    return Step(name, delayMs) { done ->
+      tapAt(point(key)) {
+        done()
+      }
+    }
+  }
+
+  private fun fillFieldDirectly(
+    fieldIndex: Int,
+    text: String,
+    fallbackKey: String,
+    done: () -> Unit
+  ) {
+    val editables = findMinecraftEditableNodes()
+    if (editables.isNotEmpty()) {
+      val idx = if (editables.size >= 2) {
+        minOf(fieldIndex, editables.size - 1)
+      } else {
+        0
+      }
+      val ok = setNodeText(editables[idx], text)
+      if (ok) {
+        handler.postDelayed({ done() }, 180L)
+        return
+      }
+    }
+    tapAt(point(fallbackKey)) {
+      handler.postDelayed({
+        val retryNodes = findMinecraftEditableNodes()
+        if (retryNodes.isNotEmpty()) {
+          val idx = minOf(fieldIndex, retryNodes.size - 1)
+          setNodeText(retryNodes[idx], text)
+        }
+        done()
+      }, 200L)
+    }
+  }
+
+  private fun dismissKeyboardSafely() {
+    handler.postDelayed({
+      try {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+      } catch (_: Exception) {
+      }
+    }, 180L)
+  }
+
+  private fun collectAllText(node: AccessibilityNodeInfo): String {
+    val sb = StringBuilder()
+    val t = node.text?.toString()
+    val d = node.contentDescription?.toString()
+    if (!t.isNullOrBlank()) sb.append(t).append(' ')
+    if (!d.isNullOrBlank()) sb.append(d).append(' ')
+    for (i in 0 until node.childCount) {
+      val child = node.getChild(i) ?: continue
+      sb.append(collectAllText(child)).append(' ')
+    }
+    return sb.toString()
+  }
+
+  private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
+    val root = rootInActiveWindow ?: return emptyList()
+    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return emptyList()
+
+    val result = ArrayList<AccessibilityNodeInfo>()
+    collectMinecraftEditable(root, result)
+    if (result.isEmpty()) {
+      val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+      if (focused != null && focused.isEditable && !isOverlayNode(focused)) {
+        result.add(focused)
+      }
+    }
+    return result
+  }
+
+  private fun collectMinecraftEditable(
+    node: AccessibilityNodeInfo,
+    out: MutableList<AccessibilityNodeInfo>
+  ) {
+    if (isOverlayNode(node)) return
+    if (node.isEditable) {
+      out.add(node)
+    }
+    for (i in 0 until node.childCount) {
+      val child = node.getChild(i) ?: continue
+      collectMinecraftEditable(child, out)
+    }
+  }
+
+  private fun isOverlayNode(node: AccessibilityNodeInfo): Boolean {
+    val pkg = node.packageName?.toString() ?: ""
+    if (pkg.isNotEmpty() && pkg != MINECRAFT_PACKAGE) return true
+    val hint = node.hintText?.toString()?.lowercase() ?: ""
+    val text = node.text?.toString()?.lowercase() ?: ""
+    return hint.contains("enter code") || text.contains("enter code")
+  }
+
+  private fun setNodeText(node: AccessibilityNodeInfo, text: String): Boolean {
+    node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    val args = Bundle()
+    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+    return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+  }
+
+  private fun tapAt(p: Pair<Float, Float>, done: () -> Unit) {
+    val size = screenSize()
+    val x = (size.first * p.first).coerceIn(1f, (size.first - 1f).coerceAtLeast(1f))
+    val y = (size.second * p.second).coerceIn(1f, (size.second - 1f).coerceAtLeast(1f))
+
+    val path = Path()
+    path.moveTo(x, y)
+    val stroke = GestureDescription.StrokeDescription(path, 0L, TAP_DURATION)
+    val gesture = GestureDescription.Builder().addStroke(stroke).build()
+
+    val callback = object : GestureResultCallback() {
+      override fun onCompleted(gestureDescription: GestureDescription?) {
+        done()
+      }
+
+      override fun onCancelled(gestureDescription: GestureDescription?) {
+        done()
+      }
+    }
+
+    val dispatched = dispatchGesture(gesture, callback, handler)
+    if (!dispatched) {
+      Log.w(TAG, "dispatchGesture returned false at ($x, $y)")
+      done()
+    }
+  }
+
+  private fun screenSize(): Pair<Float, Float> {
+    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    return if (Build.VERSION.SDK_INT >= 30) {
+      val bounds = wm.currentWindowMetrics.bounds
+      Pair(bounds.width().toFloat(), bounds.height().toFloat())
+    } else {
+      val m = DisplayMetrics()
+      @Suppress("DEPRECATION")
+      wm.defaultDisplay.getRealMetrics(m)
+      Pair(m.widthPixels.toFloat(), m.heightPixels.toFloat())
+    }
+  }
+
+  private fun point(key: String): Pair<Float, Float> {
+    val d = DEFAULT_POINTS.getValue(key)
+    return Pair(
+      prefs.getFloat(key + "_x", d.first),
+      prefs.getFloat(key + "_y", d.second)
+    )
+  }
+
+  companion object {
+    private const val TAG = "MCAuto"
+    private const val PREFS = "mc_auto_prefs"
+    private const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
+    private const val TARGET_EMAIL = "ovlinaov@gmail.com"
+    private const val CHAT_COMMAND = "/addemail"
+
+    private const val TAP_DURATION = 55L
+    private const val ONE_SECOND_MS = 1000L
+    private const val STEP_PAUSE_MS = 1500L
+
+    const val CHAT_ICON = "chat_icon"
+    const val CHAT_INPUT = "chat_input"
+    const val SEND_ARROW = "send_arrow"
+    const val EMAIL_FIRST = "email_first"
+    const val EMAIL_SECOND = "email_second"
+    const val SUBMIT_BUTTON = "submit_button"
+
+    private val DEFAULT_POINTS = mapOf(
+      CHAT_ICON to Pair(0.50f, 0.03f),
+      CHAT_INPUT to Pair(0.45f, 0.935f),
+      SEND_ARROW to Pair(0.955f, 0.935f),
+      EMAIL_FIRST to Pair(0.50f, 0.29f),
+      EMAIL_SECOND to Pair(0.50f, 0.48f),
+      SUBMIT_BUTTON to Pair(0.50f, 0.62f)
+    )
+
+    @Volatile
+    var instance: MinecraftAutoService? = null
+
+    fun isServiceEnabled(context: Context): Boolean = instance != null
   }
 }
