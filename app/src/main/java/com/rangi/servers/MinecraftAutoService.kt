@@ -64,24 +64,21 @@ class MinecraftAutoService : AccessibilityService() {
 
     val screenText = collectAllText(root).lowercase()
 
-    // If still in server list / worlds / menus / loading, hide the button
-    val isMenuOrLobbyList =
+    val isMainMenuOrLobby =
+      (screenText.contains("play") && screenText.contains("settings")) ||
+      screenText.contains("marketplace") ||
+      screenText.contains("dressing room") ||
+      screenText.contains("sign in") ||
       screenText.contains("worlds") ||
       screenText.contains("friends") ||
       screenText.contains("servers") ||
       screenText.contains("add server") ||
       screenText.contains("join server") ||
-      screenText.contains("featured servers") ||
-      screenText.contains("additional servers") ||
-      screenText.contains("play") ||
-      screenText.contains("settings") ||
       screenText.contains("loading") ||
       screenText.contains("generating world") ||
       screenText.contains("building terrain")
 
-    if (isMenuOrLobbyList) return false
-
-    return true
+    return !isMainMenuOrLobby
   }
 
   fun isReadyInServer(): Boolean = isActuallyInServer()
