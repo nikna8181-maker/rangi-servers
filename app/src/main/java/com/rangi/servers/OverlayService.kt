@@ -55,10 +55,12 @@ class OverlayService : Service() {
   private var selectedRank: String = ""
   private var currentInputText: String = ""
   private var lastForegroundPackage: String? = null
+  private var lastEventTimestamp: Long = 0L
   private var dotStep = 0
 
   // 3-second hide timer when entering Minecraft
   private var wasMinecraftInForeground = false
+  private var hasEvaluatedInitialState = false
   private var buttonUnlockAtMillis = 0L
   private val enterMinecraftHideDurationMs = 3000L
 
@@ -94,11 +96,11 @@ class OverlayService : Service() {
       val now = System.currentTimeMillis()
       val onMinecraft = isMinecraftInForeground()
 
-      if (onMinecraft && !wasMinecraftInForeground) {
-        // Hide the start button for 3 seconds upon entering Minecraft
+      if (onMinecraft && (!wasMinecraftInForeground || !hasEvaluatedInitialState)) {
         buttonUnlockAtMillis = now + enterMinecraftHideDurationMs
       }
       wasMinecraftInForeground = onMinecraft
+      hasEvaluatedInitialState = true
 
       if (onMinecraft) {
         refreshFormattedText()
@@ -112,8 +114,7 @@ class OverlayService : Service() {
           showLargeOverlay()
         }
 
-        val hideTimerActive = now < buttonUnlockAtMillis
-        if (hideTimerActive) {
+        if (now < buttonUnlockAtMillis) {
           hideRankButton()
         } else {
           showRankButton()
@@ -123,7 +124,7 @@ class OverlayService : Service() {
         hideBubble()
         hideRankButton()
       }
-      handler.postDelayed(this, 250L)
+      handler.postDelayed(this, 200L)
     }
   }
 
@@ -133,6 +134,10 @@ class OverlayService : Service() {
     if (windowManager == null) {
       windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
     }
+
+    wasMinecraftInForeground = false
+    hasEvaluatedInitialState = false
+    buttonUnlockAtMillis = 0L
 
     val dp = resources.displayMetrics.density
 
@@ -192,7 +197,11 @@ class OverlayService : Service() {
       ?: return false
 
     val endTime = System.currentTimeMillis()
-    val beginTime = endTime - 60_000L
+    val beginTime = if (lastEventTimestamp > 0L) {
+      (lastEventTimestamp - 2000L).coerceAtLeast(endTime - 60_000L)
+    } else {
+      endTime - 60_000L
+    }
 
     try {
       val events = usageStatsManager.queryEvents(beginTime, endTime)
@@ -201,6 +210,9 @@ class OverlayService : Service() {
         events.getNextEvent(event)
         if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
           lastForegroundPackage = event.packageName
+          if (event.timeStamp > lastEventTimestamp) {
+            lastEventTimestamp = event.timeStamp
+          }
         }
       }
     } catch (_: Exception) {
@@ -212,7 +224,7 @@ class OverlayService : Service() {
 
     val stats = usageStatsManager.queryUsageStats(
       UsageStatsManager.INTERVAL_DAILY,
-      beginTime,
+      endTime - 60_000L,
       endTime
     )
     if (stats.isNullOrEmpty()) return false
@@ -244,6 +256,10 @@ class OverlayService : Service() {
   }
 
   private fun showRankButton() {
+    if (System.currentTimeMillis() < buttonUnlockAtMillis) {
+      hideRankButton()
+      return
+    }
     val wm = windowManager ?: return
     val view = rankButtonView ?: return
     val params = rankButtonParams ?: return
