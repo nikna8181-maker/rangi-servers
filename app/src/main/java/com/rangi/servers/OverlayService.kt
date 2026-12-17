@@ -57,10 +57,10 @@ class OverlayService : Service() {
   private var lastForegroundPackage: String? = null
   private var dotStep = 0
 
-  // 2-second hide timer when entering Minecraft
+  // 3-second hide timer when entering Minecraft
   private var wasMinecraftInForeground = false
   private var buttonUnlockAtMillis = 0L
-  private val enterMinecraftHideDurationMs = 2000L
+  private val enterMinecraftHideDurationMs = 3000L
 
   private val handler = Handler(Looper.getMainLooper())
   private val targetMinecraftPackage = "com.mojang.minecraftpe"
@@ -95,7 +95,7 @@ class OverlayService : Service() {
       val onMinecraft = isMinecraftInForeground()
 
       if (onMinecraft && !wasMinecraftInForeground) {
-        // Just entered Minecraft: hide the rank button for 2 seconds
+        // Hide the start button for 3 seconds upon entering Minecraft
         buttonUnlockAtMillis = now + enterMinecraftHideDurationMs
       }
       wasMinecraftInForeground = onMinecraft
@@ -534,7 +534,6 @@ class OverlayService : Service() {
     }
     container.addView(closeBtn)
 
-    // Full content shown at once without needing to scroll down
     val tv = TextView(this).apply {
       textSize = 8.8f
       typeface = Typeface.MONOSPACE
