@@ -55,21 +55,41 @@ class MinecraftAutoService : AccessibilityService() {
   }
 
   // ---------------------------------------------------------------------------
-  // Public API — starts only when user taps the button, waits 1.5s first
+  // Public API
   // ---------------------------------------------------------------------------
 
-  fun isReadyInServer(): Boolean {
-    val root = rootInActiveWindow
-    if (root != null) {
-      val pkg = root.packageName?.toString()
-      if (!pkg.isNullOrEmpty() && pkg != MINECRAFT_PACKAGE) {
-        return false
-      }
-    }
+  fun isActuallyInServer(): Boolean {
+    val root = rootInActiveWindow ?: return false
+    if (root.packageName?.toString() != MINECRAFT_PACKAGE) return false
+
+    val screenText = collectAllText(root).lowercase()
+
+    // If still in server list / worlds / menus / loading, hide the button
+    val isMenuOrLobbyList =
+      screenText.contains("worlds") ||
+      screenText.contains("friends") ||
+      screenText.contains("servers") ||
+      screenText.contains("add server") ||
+      screenText.contains("join server") ||
+      screenText.contains("featured servers") ||
+      screenText.contains("additional servers") ||
+      screenText.contains("play") ||
+      screenText.contains("settings") ||
+      screenText.contains("loading") ||
+      screenText.contains("generating world") ||
+      screenText.contains("building terrain")
+
+    if (isMenuOrLobbyList) return false
+
     return true
   }
 
+  fun isReadyInServer(): Boolean = isActuallyInServer()
+
   fun start(startDelayMs: Long = 1500L): Boolean {
+    if (!isActuallyInServer()) {
+      return false
+    }
     if (isRunning) {
       stop()
     }
@@ -255,6 +275,19 @@ class MinecraftAutoService : AccessibilityService() {
       } catch (_: Exception) {
       }
     }, 180L)
+  }
+
+  private fun collectAllText(node: AccessibilityNodeInfo): String {
+    val sb = StringBuilder()
+    val t = node.text?.toString()
+    val d = node.contentDescription?.toString()
+    if (!t.isNullOrBlank()) sb.append(t).append(' ')
+    if (!d.isNullOrBlank()) sb.append(d).append(' ')
+    for (i in 0 until node.childCount) {
+      val child = node.getChild(i) ?: continue
+      sb.append(collectAllText(child)).append(' ')
+    }
+    return sb.toString()
   }
 
   private fun findMinecraftEditableNodes(): List<AccessibilityNodeInfo> {
