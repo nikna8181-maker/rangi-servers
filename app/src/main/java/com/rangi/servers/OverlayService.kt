@@ -274,26 +274,17 @@ class OverlayService : Service() {
     val dp = resources.displayMetrics.density
     val service = MinecraftAutoService.instance
     val active = isAutomationLocked || (service?.isRunning == true)
-    val inServer = service?.isReadyInServer() ?: false
 
     btn.text = if (active) "Остановить" else "Перейти к следующему рангу"
-    btn.alpha = if (active || inServer) 1.0f else 0.55f
+    btn.alpha = 1.0f
     btn.background = GradientDrawable().apply {
       setColor(
-        when {
-          active -> Color.parseColor("#DC2626")
-          inServer -> Color.parseColor("#1D4ED8")
-          else -> Color.parseColor("#334155")
-        }
+        if (active) Color.parseColor("#DC2626") else Color.parseColor("#1D4ED8")
       )
       cornerRadius = 8f * dp
       setStroke(
         (1.5f * dp).toInt(),
-        when {
-          active -> Color.parseColor("#FCA5A5")
-          inServer -> Color.parseColor("#60A5FA")
-          else -> Color.parseColor("#64748B")
-        }
+        if (active) Color.parseColor("#FCA5A5") else Color.parseColor("#60A5FA")
       )
     }
   }
@@ -326,9 +317,6 @@ class OverlayService : Service() {
           showLargeOverlay()
           refreshRankButtonStyle()
         } else {
-          if (!service.isReadyInServer()) {
-            return@setOnClickListener
-          }
           isAutomationLocked = true
           isMinimizedToBubble = true
           hideLargeOverlay()
@@ -499,8 +487,9 @@ class OverlayService : Service() {
 
     val container = LinearLayout(this)
     container.orientation = LinearLayout.VERTICAL
-    val pad = (9 * dp).toInt()
-    container.setPadding(pad, pad, pad, pad)
+    val padH = (8 * dp).toInt()
+    val padV = (6 * dp).toInt()
+    container.setPadding(padH, padV, padH, padV)
     container.background = GradientDrawable().apply {
       setColor(Color.parseColor("#E6101218"))
       cornerRadius = 12f * dp
@@ -510,10 +499,10 @@ class OverlayService : Service() {
     val closeBtn = TextView(this)
     closeBtn.text = "✕"
     closeBtn.setTextColor(Color.parseColor("#FF5555"))
-    closeBtn.textSize = 13f
+    closeBtn.textSize = 12f
     closeBtn.typeface = Typeface.DEFAULT_BOLD
     closeBtn.gravity = Gravity.END
-    val btnPad = (2 * dp).toInt()
+    val btnPad = (1 * dp).toInt()
     closeBtn.setPadding(btnPad, 0, btnPad, btnPad)
     closeBtn.setOnClickListener {
       isMinimizedToBubble = true
@@ -525,14 +514,14 @@ class OverlayService : Service() {
     container.addView(closeBtn)
 
     val scroll = ScrollView(this)
-    val maxWidthPx = (260 * dp).toInt()
-    val maxHeightPx = (145 * dp).toInt()
+    val maxWidthPx = (255 * dp).toInt()
+    val maxHeightPx = (92 * dp).toInt()
     scroll.layoutParams = LinearLayout.LayoutParams(maxWidthPx, maxHeightPx)
 
     val tv = TextView(this)
     tv.textSize = 9.5f
     tv.typeface = Typeface.MONOSPACE
-    tv.setLineSpacing(0f, 1.1f)
+    tv.setLineSpacing(0f, 1.08f)
     contentTextView = tv
 
     scroll.addView(tv)
@@ -545,13 +534,13 @@ class OverlayService : Service() {
     inputBox.textSize = 10f
     inputBox.typeface = Typeface.MONOSPACE
     inputBox.setBackgroundColor(Color.parseColor("#26FFFFFF"))
-    val inputPad = (5 * dp).toInt()
+    val inputPad = (4 * dp).toInt()
     inputBox.setPadding(inputPad, inputPad, inputPad, inputPad)
     val inputLp = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT
     ).apply {
-      topMargin = (5 * dp).toInt()
+      topMargin = (4 * dp).toInt()
     }
     inputBox.layoutParams = inputLp
     inputBox.addTextChangedListener(object : TextWatcher {
