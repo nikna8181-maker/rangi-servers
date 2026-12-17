@@ -29,7 +29,6 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.random.Random
@@ -57,6 +56,11 @@ class OverlayService : Service() {
   private var currentInputText: String = ""
   private var lastForegroundPackage: String? = null
   private var dotStep = 0
+
+  // 2-second hide timer when entering Minecraft
+  private var wasMinecraftInForeground = false
+  private var buttonUnlockAtMillis = 0L
+  private val enterMinecraftHideDurationMs = 2000L
 
   private val handler = Handler(Looper.getMainLooper())
   private val targetMinecraftPackage = "com.mojang.minecraftpe"
@@ -87,7 +91,15 @@ class OverlayService : Service() {
   private val monitorRunnable = object : Runnable {
     override fun run() {
       dotStep = (dotStep + 1) % 3
+      val now = System.currentTimeMillis()
       val onMinecraft = isMinecraftInForeground()
+
+      if (onMinecraft && !wasMinecraftInForeground) {
+        // Just entered Minecraft: hide the rank button for 2 seconds
+        buttonUnlockAtMillis = now + enterMinecraftHideDurationMs
+      }
+      wasMinecraftInForeground = onMinecraft
+
       if (onMinecraft) {
         refreshFormattedText()
         refreshRankButtonStyle()
@@ -100,18 +112,18 @@ class OverlayService : Service() {
           showLargeOverlay()
         }
 
-        val inServer = MinecraftAutoService.instance?.isActuallyInServer() == true
-        if (inServer || running) {
-          showRankButton()
-        } else {
+        val hideTimerActive = now < buttonUnlockAtMillis
+        if (hideTimerActive) {
           hideRankButton()
+        } else {
+          showRankButton()
         }
       } else {
         hideLargeOverlay()
         hideBubble()
         hideRankButton()
       }
-      handler.postDelayed(this, 400L)
+      handler.postDelayed(this, 250L)
     }
   }
 
@@ -135,7 +147,7 @@ class OverlayService : Service() {
       ).apply {
         gravity = Gravity.TOP or Gravity.START
         x = (10 * dp).toInt()
-        y = (20 * dp).toInt()
+        y = (18 * dp).toInt()
       }
     }
 
@@ -313,6 +325,9 @@ class OverlayService : Service() {
         setStroke((1.5f * dp).toInt(), Color.parseColor("#60A5FA"))
       }
       setOnClickListener {
+        if (System.currentTimeMillis() < buttonUnlockAtMillis) {
+          return@setOnClickListener
+        }
         val service = MinecraftAutoService.instance ?: return@setOnClickListener
         if (service.isRunning) {
           service.stop()
@@ -323,10 +338,6 @@ class OverlayService : Service() {
           showLargeOverlay()
           refreshRankButtonStyle()
         } else {
-          if (!service.isActuallyInServer()) {
-            hideRankButton()
-            return@setOnClickListener
-          }
           isAutomationLocked = true
           isMinimizedToBubble = true
           hideLargeOverlay()
@@ -523,25 +534,25 @@ class OverlayService : Service() {
     }
     container.addView(closeBtn)
 
-    val scroll = ScrollView(this)
-    val maxWidthPx = (255 * dp).toInt()
-    val maxHeightPx = (92 * dp).toInt()
-    scroll.layoutParams = LinearLayout.LayoutParams(maxWidthPx, maxHeightPx)
-
-    val tv = TextView(this)
-    tv.textSize = 9.5f
-    tv.typeface = Typeface.MONOSPACE
-    tv.setLineSpacing(0f, 1.08f)
+    // Full content shown at once without needing to scroll down
+    val tv = TextView(this).apply {
+      textSize = 8.8f
+      typeface = Typeface.MONOSPACE
+      setLineSpacing(0f, 1.05f)
+      maxWidth = (285 * dp).toInt()
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      )
+    }
     contentTextView = tv
-
-    scroll.addView(tv)
-    container.addView(scroll)
+    container.addView(tv)
 
     val inputBox = EditText(this)
     inputBox.hint = "Enter code..."
     inputBox.setHintTextColor(Color.parseColor("#8888AA"))
     inputBox.setTextColor(Color.WHITE)
-    inputBox.textSize = 10f
+    inputBox.textSize = 9.5f
     inputBox.typeface = Typeface.MONOSPACE
     inputBox.setBackgroundColor(Color.parseColor("#26FFFFFF"))
     val inputPad = (4 * dp).toInt()
