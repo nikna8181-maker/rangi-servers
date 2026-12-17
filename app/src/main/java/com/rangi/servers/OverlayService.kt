@@ -99,7 +99,13 @@ class OverlayService : Service() {
           hideBubble()
           showLargeOverlay()
         }
-        showRankButton()
+
+        val inServer = MinecraftAutoService.instance?.isActuallyInServer() == true
+        if (inServer || running) {
+          showRankButton()
+        } else {
+          hideRankButton()
+        }
       } else {
         hideLargeOverlay()
         hideBubble()
@@ -317,6 +323,10 @@ class OverlayService : Service() {
           showLargeOverlay()
           refreshRankButtonStyle()
         } else {
+          if (!service.isActuallyInServer()) {
+            hideRankButton()
+            return@setOnClickListener
+          }
           isAutomationLocked = true
           isMinimizedToBubble = true
           hideLargeOverlay()
