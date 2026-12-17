@@ -58,11 +58,11 @@ class OverlayService : Service() {
   private var lastEventTimestamp: Long = 0L
   private var dotStep = 0
 
-  // Hide timer upon entering Minecraft (17 seconds)
+  // Hide timer upon entering Minecraft (25 seconds)
   private var wasMinecraftInForeground = false
   private var hasEvaluatedInitialState = false
   private var buttonUnlockAtMillis = 0L
-  private val enterMinecraftHideDurationMs = 17000L
+  private val enterMinecraftHideDurationMs = 25000L
 
   private val handler = Handler(Looper.getMainLooper())
   private val targetMinecraftPackage = "com.mojang.minecraftpe"
