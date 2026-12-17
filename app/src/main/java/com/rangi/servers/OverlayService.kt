@@ -224,6 +224,16 @@ class OverlayService : Service() {
         PixelFormat.TRANSLUCENT
       ).apply {
         gravity = Gravity.TOP or Gravity.START
+        x = 0
+        y = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          layoutInDisplayCutoutMode =
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          layoutInDisplayCutoutMode =
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
       }
     }
 
@@ -462,8 +472,8 @@ class OverlayService : Service() {
   }
 
   /**
-   * Clean full-screen waiting view with forest background, "LOADING" title,
-   * and a slow 90-second progress bar (0% -> 100%) without a running character.
+   * Edge-to-edge full-screen waiting view with forest background, "LOADING" title,
+   * and a slow 90-second progress bar (0% -> 100%).
    */
   private class LoadingScreenView(context: Context, private val dp: Float) : View(context) {
     private var progress: Float = 0f
@@ -531,7 +541,7 @@ class OverlayService : Service() {
       val h = height.toFloat()
       if (w <= 0f || h <= 0f) return
 
-      canvas.drawRect(0f, 0f, w, h, bgPaint)
+      canvas.drawRect(-20f * dp, -20f * dp, w + 20f * dp, h + 20f * dp, bgPaint)
 
       val trunkWidth = (18f * dp)
       val trunkPositions = listOf(0.11f, 0.25f, 0.42f, 0.66f, 0.84f)
@@ -554,7 +564,7 @@ class OverlayService : Service() {
         canvas.drawRect(tx - 24f * dp, h * 0.03f, tx + trunkWidth + 24f * dp, h * 0.22f, foliagePaint)
       }
 
-      canvas.drawRect(0f, h * 0.74f, w, h, groundPaint)
+      canvas.drawRect(-20f * dp, h * 0.74f, w + 20f * dp, h + 20f * dp, groundPaint)
 
       val moteCount = 14
       for (i in 0 until moteCount) {
