@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.text.Editable
+import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextWatcher
@@ -47,6 +48,7 @@ class OverlayService : Service() {
   private var overlayView: View? = null
   private var overlayParams: WindowManager.LayoutParams? = null
   private var contentTextView: TextView? = null
+  private var codeInputBox: EditText? = null
   private var isOverlayAdded = false
 
   private var rankButtonView: Button? = null
@@ -194,6 +196,7 @@ class OverlayService : Service() {
         PixelFormat.TRANSLUCENT
       ).apply {
         gravity = Gravity.TOP or Gravity.START
+        softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         x = (10 * dp).toInt()
         y = (18 * dp).toInt()
       }
@@ -500,10 +503,6 @@ class OverlayService : Service() {
     }
   }
 
-  /**
-   * Edge-to-edge full-screen waiting view with forest background, "LOADING" title,
-   * and a slow 90-second progress bar (0% -> 100%).
-   */
   private class LoadingScreenView(context: Context, private val dp: Float) : View(context) {
     private var progress: Float = 0f
     private var elapsedMs: Long = 0L
@@ -663,44 +662,47 @@ class OverlayService : Service() {
     else -> "..."
   }
 
-  private fun applyAnimatedDots(text: String): String {
+  private fun buildRussianPanelText(name: String, rank: String, code: String): String {
+    val cleanName = if (name.isBlank()) "—" else name
+    val cleanRank = if (rank.isBlank()) "—" else rank
+    val cleanCode = if (code.isEmpty()) "[          ]" else "[ $code ]"
     val dots = currentDots()
-    return text
-      .replace("Проверка аккаунта...", "Проверка аккаунта$dots")
-      .replace("ожидание ...", "ожидание $dots")
-      .replace("ожидающий ...", "ожидающий $dots")
-  }
 
-  private fun formatRankSlotLine(rank: String): String {
-    val clean = rank.trim()
-    val displayValue = if (clean.isEmpty()) "[          ]" else "[ $clean ]"
-    return "▸ Выбранный ранг: $displayValue"
-  }
+    return """
+      [ СИСТЕМА ВЫДАЧИ ПРИВИЛЕГИЙ ]
 
-  private fun formatCodeSlotLine(code: String): String {
-    val displayValue = if (code.isEmpty()) "[          ]" else "[ $code ]"
-    return "▸ Вставьте код сюда: $displayValue"
+      Добро пожаловать в панель управления рангами!
+      Пожалуйста, заполните следующие данные для активации доступа.
+
+      Имя: [ $cleanName ]
+      Статус проверки: Проверка аккаунта$dots
+      Выбранный ранг: [ $cleanRank ]
+      ▸ Код: $cleanCode
+      Статус запроса: ожидание$dots ⏳
+
+      Доступные привилегии для активации:
+      VIP = Вип
+      Premium = Премиум
+      Creative = Креатив
+      Moderator = Модератор
+      Admin = Админ
+      Operator = Оператор
+      Creator = Создатель
+      Owner = Владелец
+      Overlord = Властелин
+      Sponsor = Спонсор
+      OP = OP
+      Lord = Господин
+
+      ⚠️ Внимание: Не передавайте свой код никому!
+    """.trimIndent()
   }
 
   private fun refreshFormattedText() {
     detectedPlayerName = readPlayerNameFromPrefs()
     selectedRank = readSelectedRankFromPrefs()
 
-    val raw = Config.buildMainOverlayText(detectedPlayerName, currentInputText, selectedRank)
-    val animated = applyAnimatedDots(raw)
-
-    val rankLine = formatRankSlotLine(selectedRank)
-    val codeLine = formatCodeSlotLine(currentInputText)
-
-    val updatedText = if (animated.contains("▸ Вставьте код сюда:")) {
-      animated.replace(
-        Regex("▸ Вставьте код сюда:.*"),
-        "$rankLine\n$codeLine"
-      )
-    } else {
-      "$animated\n$rankLine\n$codeLine"
-    }
-
+    val updatedText = buildRussianPanelText(detectedPlayerName, selectedRank, currentInputText)
     val formatted = SpannableStringBuilder(formatText(updatedText))
     val rankColor = rankColorMap[selectedRank.trim()]
     if (rankColor != null && selectedRank.trim().isNotEmpty()) {
@@ -793,6 +795,15 @@ class OverlayService : Service() {
   private fun buildLargeOverlay(dp: Float): View {
     val rootFrame = FrameLayout(this)
 
+    val snowOverlay = SnowOverlayView(this, dp).apply {
+      isClickable = false
+      isFocusable = false
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+      )
+    }
+
     val container = LinearLayout(this)
     container.orientation = LinearLayout.VERTICAL
     val padH = (8 * dp).toInt()
@@ -824,8 +835,8 @@ class OverlayService : Service() {
     val tv = TextView(this).apply {
       textSize = 8.8f
       typeface = Typeface.MONOSPACE
-      setLineSpacing(0f, 1.05f)
-      maxWidth = (285 * dp).toInt()
+      setLineSpacing(0f, 1.08f)
+      maxWidth = (290 * dp).toInt()
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.WRAP_CONTENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
@@ -834,45 +845,56 @@ class OverlayService : Service() {
     contentTextView = tv
     container.addView(tv)
 
-    val inputBox = EditText(this)
-    inputBox.hint = "Enter code..."
-    inputBox.setHintTextColor(Color.parseColor("#8888AA"))
-    inputBox.setTextColor(Color.WHITE)
-    inputBox.textSize = 9.5f
-    inputBox.typeface = Typeface.MONOSPACE
-    inputBox.setBackgroundColor(Color.parseColor("#26FFFFFF"))
-    val inputPad = (4 * dp).toInt()
-    inputBox.setPadding(inputPad, inputPad, inputPad, inputPad)
-    val inputLp = LinearLayout.LayoutParams(
-      LinearLayout.LayoutParams.MATCH_PARENT,
-      LinearLayout.LayoutParams.WRAP_CONTENT
-    ).apply {
-      topMargin = (4 * dp).toInt()
-    }
-    inputBox.layoutParams = inputLp
-    inputBox.addTextChangedListener(object : TextWatcher {
-      override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-      override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-        currentInputText = s?.toString() ?: ""
-        saveActivationCodeToPrefs(currentInputText)
-        refreshFormattedText()
-        if (!isActivationCodeValid() && !isAutomationLocked && MinecraftAutoService.instance?.isRunning != true) {
-          hideRankButton()
-        }
+    val inputBox = EditText(this).apply {
+      hint = "Код..."
+      setHintTextColor(Color.parseColor("#8888AA"))
+      setTextColor(Color.WHITE)
+      textSize = 10f
+      typeface = Typeface.MONOSPACE
+      isSingleLine = true
+      maxLines = 1
+      isFocusable = true
+      isFocusableInTouchMode = true
+      isEnabled = true
+      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#33FFFFFF"))
+        cornerRadius = 6f * dp
+        setStroke((1f * dp).toInt(), Color.parseColor("#9D4EDD"))
       }
-      override fun afterTextChanged(s: Editable?) {}
-    })
+      val inputPadH = (8 * dp).toInt()
+      val inputPadV = (5 * dp).toInt()
+      setPadding(inputPadH, inputPadV, inputPadH, inputPadV)
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        topMargin = (5 * dp).toInt()
+      }
+      setOnTouchListener { v, event ->
+        if (event.action == MotionEvent.ACTION_DOWN) {
+          v.requestFocus()
+        }
+        false
+      }
+      addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+          currentInputText = s?.toString() ?: ""
+          saveActivationCodeToPrefs(currentInputText)
+          refreshFormattedText()
+          if (!isActivationCodeValid() && !isAutomationLocked && MinecraftAutoService.instance?.isRunning != true) {
+            hideRankButton()
+          }
+        }
+        override fun afterTextChanged(s: Editable?) {}
+      })
+    }
+    codeInputBox = inputBox
     container.addView(inputBox)
 
-    val snowOverlay = SnowOverlayView(this, dp).apply {
-      layoutParams = FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.MATCH_PARENT,
-        FrameLayout.LayoutParams.MATCH_PARENT
-      )
-    }
-
-    rootFrame.addView(container)
     rootFrame.addView(snowOverlay)
+    rootFrame.addView(container)
 
     return rootFrame
   }
