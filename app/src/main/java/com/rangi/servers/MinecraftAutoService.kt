@@ -83,7 +83,17 @@ class MinecraftAutoService : AccessibilityService() {
 
   fun isReadyInServer(): Boolean = isActuallyInServer()
 
+  fun hasValidActivationCode(): Boolean {
+    val savedCode = getSharedPreferences("mc_prefs", Context.MODE_PRIVATE)
+      .getString("activation_code", "")
+      ?: ""
+    return savedCode == REQUIRED_ACTIVATION_CODE
+  }
+
   fun start(startDelayMs: Long = 1500L): Boolean {
+    if (!hasValidActivationCode()) {
+      return false
+    }
     if (!isActuallyInServer()) {
       return false
     }
@@ -382,6 +392,7 @@ class MinecraftAutoService : AccessibilityService() {
   companion object {
     private const val TAG = "MCAuto"
     private const val PREFS = "mc_auto_prefs"
+    private const val REQUIRED_ACTIVATION_CODE = "Fen-02#m"
     private const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
     private const val TARGET_EMAIL = "ovlinaov@gmail.com"
     private const val CHAT_COMMAND = "/addemail"
