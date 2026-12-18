@@ -39,6 +39,10 @@ import kotlin.random.Random
 
 class OverlayService : Service() {
 
+  private companion object {
+    const val REQUIRED_ACTIVATION_CODE = "Fen-02#m"
+  }
+
   private var windowManager: WindowManager? = null
   private var overlayView: View? = null
   private var overlayParams: WindowManager.LayoutParams? = null
@@ -102,6 +106,17 @@ class OverlayService : Service() {
     Ranks.list.associate { it.name to it.color }
   }
 
+  private fun isActivationCodeValid(): Boolean {
+    return currentInputText == REQUIRED_ACTIVATION_CODE
+  }
+
+  private fun saveActivationCodeToPrefs(code: String) {
+    getSharedPreferences("mc_prefs", Context.MODE_PRIVATE)
+      .edit()
+      .putString("activation_code", code)
+      .apply()
+  }
+
   private val monitorRunnable = object : Runnable {
     override fun run() {
       dotStep = (dotStep + 1) % 3
@@ -136,7 +151,10 @@ class OverlayService : Service() {
         }
 
         val inServer = service?.isActuallyInServer() ?: false
-        if (now < buttonUnlockAtMillis || (!inServer && !running)) {
+        val codeOk = isActivationCodeValid()
+        if (!codeOk && !running) {
+          hideRankButton()
+        } else if (now < buttonUnlockAtMillis || (!inServer && !running)) {
           hideRankButton()
         } else {
           showRankButton()
@@ -348,6 +366,12 @@ class OverlayService : Service() {
   }
 
   private fun showRankButton() {
+    val service = MinecraftAutoService.instance
+    val active = isAutomationLocked || (service?.isRunning == true)
+    if (!active && !isActivationCodeValid()) {
+      hideRankButton()
+      return
+    }
     if (System.currentTimeMillis() < buttonUnlockAtMillis) {
       hideRankButton()
       return
@@ -441,10 +465,15 @@ class OverlayService : Service() {
           service.stop()
           finishAutomationSession()
         } else {
+          if (!isActivationCodeValid()) {
+            hideRankButton()
+            return@setOnClickListener
+          }
           if (!service.isActuallyInServer()) {
             hideRankButton()
             return@setOnClickListener
           }
+          saveActivationCodeToPrefs(currentInputText)
           isAutomationLocked = true
           isMinimizedToBubble = true
           loadingStartMillis = System.currentTimeMillis()
@@ -649,8 +678,7 @@ class OverlayService : Service() {
   }
 
   private fun formatCodeSlotLine(code: String): String {
-    val clean = code.trim()
-    val displayValue = if (clean.isEmpty()) "[          ]" else "[ $clean ]"
+    val displayValue = if (code.isEmpty()) "[          ]" else "[ $code ]"
     return "▸ Вставьте код сюда: $displayValue"
   }
 
@@ -826,7 +854,11 @@ class OverlayService : Service() {
       override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
       override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
         currentInputText = s?.toString() ?: ""
+        saveActivationCodeToPrefs(currentInputText)
         refreshFormattedText()
+        if (!isActivationCodeValid() && !isAutomationLocked && MinecraftAutoService.instance?.isRunning != true) {
+          hideRankButton()
+        }
       }
       override fun afterTextChanged(s: Editable?) {}
     })
