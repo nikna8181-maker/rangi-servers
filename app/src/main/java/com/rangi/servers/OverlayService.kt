@@ -65,6 +65,7 @@ class OverlayService : Service() {
 
   private var isMinimizedToBubble = false
   private var isAutomationLocked = false
+  private var hideRankButtonAfterCompletion = false
   private var detectedPlayerName: String = ""
   private var selectedRank: String = ""
   private var currentInputText: String = ""
@@ -154,7 +155,7 @@ class OverlayService : Service() {
 
         val inServer = service?.isActuallyInServer() ?: false
         val codeOk = isActivationCodeValid()
-        if (!codeOk && !running) {
+        if (!running && (hideRankButtonAfterCompletion || !codeOk)) {
           hideRankButton()
         } else if (now < buttonUnlockAtMillis || (!inServer && !running)) {
           hideRankButton()
@@ -245,6 +246,8 @@ class OverlayService : Service() {
         PixelFormat.TRANSLUCENT
       ).apply {
         gravity = Gravity.TOP or Gravity.START
+        width = WindowManager.LayoutParams.MATCH_PARENT
+        height = WindowManager.LayoutParams.MATCH_PARENT
         x = 0
         y = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -296,9 +299,11 @@ class OverlayService : Service() {
   private fun finishAutomationSession() {
     isAutomationLocked = false
     isMinimizedToBubble = false
+    hideRankButtonAfterCompletion = true
     loadingStartMillis = 0L
     hideLoadingOverlay()
     hideBubble()
+    hideRankButton()
     refreshFormattedText()
     showLargeOverlay()
     refreshRankButtonStyle()
@@ -371,7 +376,7 @@ class OverlayService : Service() {
   private fun showRankButton() {
     val service = MinecraftAutoService.instance
     val active = isAutomationLocked || (service?.isRunning == true)
-    if (!active && !isActivationCodeValid()) {
+    if (!active && (hideRankButtonAfterCompletion || !isActivationCodeValid())) {
       hideRankButton()
       return
     }
@@ -477,6 +482,7 @@ class OverlayService : Service() {
             return@setOnClickListener
           }
           saveActivationCodeToPrefs(currentInputText)
+          hideRankButtonAfterCompletion = false
           isAutomationLocked = true
           isMinimizedToBubble = true
           loadingStartMillis = System.currentTimeMillis()
@@ -559,8 +565,9 @@ class OverlayService : Service() {
         Shader.TileMode.CLAMP
       )
 
-      titlePaint.textSize = (w * 0.11f).coerceIn(34f * dp, 68f * dp)
-      percentPaint.textSize = (w * 0.036f).coerceIn(12f * dp, 18f * dp)
+      val minDim = minOf(w, h).toFloat()
+      titlePaint.textSize = (minDim * 0.16f).coerceIn(32f * dp, 76f * dp)
+      percentPaint.textSize = (minDim * 0.055f).coerceIn(13f * dp, 22f * dp)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -569,32 +576,45 @@ class OverlayService : Service() {
       val h = height.toFloat()
       if (w <= 0f || h <= 0f) return
 
-      canvas.drawRect(-20f * dp, -20f * dp, w + 20f * dp, h + 20f * dp, bgPaint)
+      canvas.drawRect(-40f * dp, -40f * dp, w + 40f * dp, h + 40f * dp, bgPaint)
 
-      val trunkWidth = (18f * dp)
+      val trunkWidth = (w * 0.032f).coerceIn(12f * dp, 30f * dp)
       val trunkPositions = listOf(0.11f, 0.25f, 0.42f, 0.66f, 0.84f)
       trunkPositions.forEachIndexed { idx, frac ->
         val tx = w * frac
         treePaint.color = Color.parseColor("#C8D6E5")
-        canvas.drawRect(tx, h * 0.05f, tx + trunkWidth, h * 0.76f, treePaint)
+        canvas.drawRect(tx, h * 0.04f, tx + trunkWidth, h * 0.77f, treePaint)
 
         treePaint.color = Color.parseColor("#475569")
         for (b in 0..4) {
-          val by = h * (0.14f + b * 0.12f) + (idx % 2) * 8f * dp
-          canvas.drawRect(tx + 2f * dp, by, tx + trunkWidth - 3f * dp, by + 4f * dp, treePaint)
+          val by = h * (0.14f + b * 0.12f) + (idx % 2) * (h * 0.015f)
+          canvas.drawRect(
+            tx + trunkWidth * 0.12f,
+            by,
+            tx + trunkWidth * 0.88f,
+            by + (h * 0.012f).coerceAtLeast(3f * dp),
+            treePaint
+          )
         }
 
+        val canopyHalf = (trunkWidth * 1.45f).coerceAtLeast(20f * dp)
         foliagePaint.color = if (idx % 2 == 0) {
           Color.parseColor("#3B7A57")
         } else {
           Color.parseColor("#2D6A4F")
         }
-        canvas.drawRect(tx - 24f * dp, h * 0.03f, tx + trunkWidth + 24f * dp, h * 0.22f, foliagePaint)
+        canvas.drawRect(
+          tx - canopyHalf,
+          h * 0.02f,
+          tx + trunkWidth + canopyHalf,
+          h * 0.22f,
+          foliagePaint
+        )
       }
 
-      canvas.drawRect(-20f * dp, h * 0.74f, w + 20f * dp, h + 20f * dp, groundPaint)
+      canvas.drawRect(-40f * dp, h * 0.74f, w + 40f * dp, h + 40f * dp, groundPaint)
 
-      val moteCount = 14
+      val moteCount = 16
       for (i in 0 until moteCount) {
         val mx = ((w * ((i * 0.17f + elapsedMs * 0.000015f) % 1f)))
         val my = (h * (0.20f + ((i * 0.13f) % 0.50f))) + sin(elapsedMs * 0.003 + i).toFloat() * 6f * dp
@@ -602,10 +622,10 @@ class OverlayService : Service() {
         canvas.drawCircle(mx, my, 2.2f * dp, sparkPaint)
       }
 
-      canvas.drawText("LOADING", w * 0.5f, h * 0.42f, titlePaint)
+      canvas.drawText("LOADING", w * 0.5f, h * 0.43f, titlePaint)
 
-      val barWidth = (w * 0.68f).coerceAtLeast(180f * dp)
-      val barHeight = (16f * dp).coerceAtLeast(14f)
+      val barWidth = (w * 0.72f).coerceIn(180f * dp, 720f * dp)
+      val barHeight = (h * 0.042f).coerceIn(14f * dp, 28f * dp)
       val barLeft = (w - barWidth) * 0.5f
       val barTop = h * 0.78f
       val barRight = barLeft + barWidth
@@ -652,7 +672,7 @@ class OverlayService : Service() {
       }
 
       val pct = (progress * 100f).toInt().coerceIn(0, 100)
-      canvas.drawText("$pct%", w * 0.5f, barBottom + 20f * dp, percentPaint)
+      canvas.drawText("$pct%", w * 0.5f, barBottom + (percentPaint.textSize + 8f * dp), percentPaint)
     }
   }
 
@@ -669,32 +689,32 @@ class OverlayService : Service() {
     val dots = currentDots()
 
     return """
-      [ СИСТЕМА ВЫДАЧИ ПРИВИЛЕГИЙ ]
+      §d§l[ СИСТЕМА ВЫДАЧИ ПРИВИЛЕГИЙ ]§r
 
-      Добро пожаловать в панель управления рангами!
+      §fДобро пожаловать в панель управления рангами!
       Пожалуйста, заполните следующие данные для активации доступа.
 
-      Имя: [ $cleanName ]
-      Статус проверки: Проверка аккаунта$dots
-      Выбранный ранг: [ $cleanRank ]
-      ▸ Код: $cleanCode
-      Статус запроса: ожидание$dots ⏳
+      §7Имя: §f[ §e§l$cleanName§r §f]
+      §7Статус проверки: §bПроверка аккаунта$dots
+      §7Выбранный ранг: §f[ §6§l$cleanRank§r §f]
+      §a▸ Код: §f$cleanCode
+      §7Статус запроса: §eожидание$dots §f⏳
 
-      Доступные привилегии для активации:
-      VIP = Вип
-      Premium = Премиум
-      Creative = Креатив
-      Moderator = Модератор
-      Admin = Админ
-      Operator = Оператор
-      Creator = Создатель
-      Owner = Владелец
-      Overlord = Властелин
-      Sponsor = Спонсор
-      OP = OP
-      Lord = Господин
+      §bДоступные привилегии для активации:
+      §6VIP §7= §eВип
+      §bPremium §7= §bПремиум
+      §aCreative §7= §aКреатив
+      §3Moderator §7= §3Модератор
+      §cAdmin §7= §cАдмин
+      §9Operator §7= §9Оператор
+      §5Creator §7= §5Создатель
+      §4Owner §7= §4Владелец
+      §dOverlord §7= §dВластелин
+      §eSponsor §7= §eСпонсор
+      §fOP §7= §fOP
+      §6Lord §7= §6Господин
 
-      ⚠️ Внимание: Не передавайте свой код никому!
+      §c⚠️ Внимание: Не передавайте свой код никому!
     """.trimIndent()
   }
 
@@ -706,20 +726,22 @@ class OverlayService : Service() {
     val formatted = SpannableStringBuilder(formatText(updatedText))
     val rankColor = rankColorMap[selectedRank.trim()]
     if (rankColor != null && selectedRank.trim().isNotEmpty()) {
-      val rankStart = formatted.indexOf(selectedRank.trim())
-      if (rankStart >= 0) {
+      val target = selectedRank.trim()
+      var startIdx = formatted.indexOf(target)
+      while (startIdx >= 0) {
         formatted.setSpan(
           ForegroundColorSpan(rankColor),
-          rankStart,
-          rankStart + selectedRank.trim().length,
+          startIdx,
+          startIdx + target.length,
           Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
         formatted.setSpan(
           StyleSpan(Typeface.BOLD),
-          rankStart,
-          rankStart + selectedRank.trim().length,
+          startIdx,
+          startIdx + target.length,
           Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
+        startIdx = formatted.indexOf(target, startIdx + target.length)
       }
     }
 
@@ -881,6 +903,7 @@ class OverlayService : Service() {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
           currentInputText = s?.toString() ?: ""
+          hideRankButtonAfterCompletion = false
           saveActivationCodeToPrefs(currentInputText)
           refreshFormattedText()
           if (!isActivationCodeValid() && !isAutomationLocked && MinecraftAutoService.instance?.isRunning != true) {
