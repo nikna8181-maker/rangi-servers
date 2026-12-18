@@ -10,7 +10,6 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -31,7 +30,6 @@ import kotlin.random.Random
 class MainActivity : AppCompatActivity() {
 
   private lateinit var rootContainer: FrameLayout
-  private lateinit var btnStorage: Button
   private lateinit var btnUsage: Button
   private lateinit var btnOverlay: Button
   private lateinit var btnAccessibility: Button
@@ -50,7 +48,7 @@ class MainActivity : AppCompatActivity() {
     if (savedName.isNotEmpty()) {
       showPermissionsScreen = true
       renderCurrentScreen()
-      checkAllFourStepsAndLaunch()
+      checkAllThreeStepsAndLaunch()
     } else {
       showPermissionsScreen = false
       renderCurrentScreen()
@@ -61,7 +59,7 @@ class MainActivity : AppCompatActivity() {
     super.onResume()
     if (showPermissionsScreen) {
       refreshPermissionsButtons()
-      handler.postDelayed({ checkAllFourStepsAndLaunch() }, 250L)
+      handler.postDelayed({ checkAllThreeStepsAndLaunch() }, 250L)
     }
   }
 
@@ -171,7 +169,6 @@ class MainActivity : AppCompatActivity() {
     }
     centerCard.addView(inputName)
 
-    // Label above the rank dropdown
     val rankLabel = TextView(this).apply {
       text = "Выберите ранг ▼"
       textSize = 13f
@@ -181,7 +178,6 @@ class MainActivity : AppCompatActivity() {
     }
     centerCard.addView(rankLabel)
 
-    // Rank dropdown using colored items from Ranks.kt
     val rankSpinner = Spinner(this).apply {
       adapter = RankAdapter(this@MainActivity)
       setSelection(getSavedRankIndex())
@@ -231,7 +227,7 @@ class MainActivity : AppCompatActivity() {
         saveRankIndex(rankSpinner.selectedItemPosition)
         showPermissionsScreen = true
         renderCurrentScreen()
-        checkAllFourStepsAndLaunch()
+        checkAllThreeStepsAndLaunch()
       }
     }
     centerCard.addView(startBtn)
@@ -263,11 +259,6 @@ class MainActivity : AppCompatActivity() {
       setPadding(0, 0, 0, (24 * dp).toInt())
     }
     layout.addView(title)
-
-    btnStorage = createStyledButton().apply {
-      setOnClickListener { openStoragePermissionScreen() }
-    }
-    layout.addView(btnStorage)
 
     btnUsage = createStyledButton().apply {
       setOnClickListener { openUsagePermissionScreen() }
@@ -302,7 +293,6 @@ class MainActivity : AppCompatActivity() {
       ?: ""
   }
 
-  // Saves selected rank index for overlay display
   private fun saveRankIndex(index: Int) {
     getSharedPreferences("mc_prefs", MODE_PRIVATE)
       .edit()
@@ -320,13 +310,12 @@ class MainActivity : AppCompatActivity() {
     return MinecraftAutoService.isServiceEnabled(this)
   }
 
-  private fun checkAllFourStepsAndLaunch() {
-    val allFourDone = hasStorageAccess() &&
-      hasUsageStatsPermission() &&
+  private fun checkAllThreeStepsAndLaunch() {
+    val allThreeDone = hasUsageStatsPermission() &&
       Settings.canDrawOverlays(this) &&
       hasAccessibilityEnabled()
 
-    if (allFourDone) {
+    if (allThreeDone) {
       startService(Intent(this, OverlayService::class.java))
       if (!hasLaunchedMinecraft) {
         hasLaunchedMinecraft = true
@@ -375,74 +364,29 @@ class MainActivity : AppCompatActivity() {
   }
 
   private fun refreshPermissionsButtons() {
-    val storageDone = hasStorageAccess()
-    btnStorage.text = if (storageDone) {
-      "✓ 1. FILE ACCESS GRANTED"
-    } else {
-      "1. ALLOW FILE ACCESS"
-    }
-    styleButtonState(btnStorage, storageDone)
-
     val usageDone = hasUsageStatsPermission()
     btnUsage.text = if (usageDone) {
-      "✓ 2. USAGE ACCESS GRANTED"
+      "✓ 1. USAGE ACCESS GRANTED"
     } else {
-      "2. ALLOW USAGE ACCESS"
+      "1. ALLOW USAGE ACCESS"
     }
     styleButtonState(btnUsage, usageDone)
 
     val overlayDone = Settings.canDrawOverlays(this)
     btnOverlay.text = if (overlayDone) {
-      "✓ 3. OVERLAY READY"
+      "✓ 2. OVERLAY READY"
     } else {
-      "3. ALLOW OVERLAY"
+      "2. ALLOW OVERLAY"
     }
     styleButtonState(btnOverlay, overlayDone)
 
     val a11yDone = hasAccessibilityEnabled()
     btnAccessibility.text = if (a11yDone) {
-      "✓ 4. [FINAL STEP] ACCESSIBILITY READY"
+      "✓ 3. [FINAL STEP] ACCESSIBILITY READY"
     } else {
-      "4. [FINAL STEP] ALLOW ACCESSIBILITY"
+      "3. [FINAL STEP] ALLOW ACCESSIBILITY"
     }
     styleButtonState(btnAccessibility, a11yDone)
-  }
-
-  private fun hasStorageAccess(): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      Environment.isExternalStorageManager()
-    } else {
-      true
-    }
-  }
-
-  private fun openStoragePermissionScreen() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      val intents = listOf(
-        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-          data = Uri.parse("package:$packageName")
-        },
-        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-          data = Uri.parse("package:$packageName")
-        }
-      )
-      for (intent in intents) {
-        try {
-          startActivity(intent)
-          return
-        } catch (_: Exception) {
-        }
-      }
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      requestPermissions(
-        arrayOf(
-          android.Manifest.permission.READ_EXTERNAL_STORAGE,
-          android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-        ),
-        101
-      )
-    }
   }
 
   private fun hasUsageStatsPermission(): Boolean {
